@@ -65,6 +65,7 @@ _HELP_PANELS = {
     "policy": ARC_FIX, "commands": ARC_FIX,
     "remember": ARC_LEARN, "memory": ARC_LEARN, "jobs": ARC_LEARN, "heartbeat": ARC_LEARN,
     "fleet": ARC_SCALE, "web": ARC_SCALE, "password": ARC_SCALE, "metrics": ARC_SCALE,
+    "mcp": ARC_SCALE, "prune": ARC_SETUP,
     "init": ARC_SETUP, "model": ARC_SETUP, "notify": ARC_SETUP, "doctor": ARC_SETUP, "install-service": ARC_SETUP, "version": ARC_SETUP,
 }
 
@@ -166,8 +167,8 @@ def _home() -> None:
         ("prove", "audit verify · backups · comply · bundle"),
         ("fix", "policy <tier> · commands · fixxer · blueprint \"…\""),
         ("learn", "remember \"…\" · memory · jobs · heartbeat"),
-        ("scale", "web · fleet enroll / join / serve · metrics"),
-        ("setup", "init · doctor · install-service"),
+        ("scale", "web · fleet enroll / join / serve · metrics · mcp"),
+        ("setup", "init · doctor · prune · install-service"),
     ):
         t.add_row(arc, Text(cmds, style="dim"))
     console.print()
@@ -404,6 +405,19 @@ def version(json_out: bool = JSON_OPT):
         jsonout.emit("version", {})
         return
     console.print(f"wrench {__version__}")
+
+
+@app.command()
+def mcp():
+    """Serve wrench as MCP tools for AI assistants (read-only, stdio).
+
+    Point any Model Context Protocol client (Claude Desktop, OpenClaw, Cursor,
+    ...) at `wrench mcp` and it can ask this box about status, health score,
+    patrol reports, doctor checks, notifications and fleet state. Every tool
+    observes; none mutates.
+    """
+    from . import mcp as mcp_mod
+    mcp_mod.serve()
 
 
 @app.command()
