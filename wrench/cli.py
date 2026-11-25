@@ -21,7 +21,7 @@ from . import (__version__, agent as agent_mod, driftscan, jsonout, platforms,
                report, sensors)
 from .config import CONFIG_PATH, load_config, write_default_config
 from .providers import LLMClient
-from .store import Store
+from .store import Store, retention_from
 
 app = typer.Typer(
     help="🔧 wrench — I'm the sysadmin's right hand on your machine. I watch, remember, "
@@ -569,7 +569,7 @@ def watch(
                 console.print(f"[bold yellow]\U0001f514 notification "
                               f"[{n['severity']}][/bold yellow] {n['summary']}")
             report.html_report(p, host=platform.node() or "localhost")
-            store.prune(cfg.retention_days)
+            store.prune_retention(retention_from(cfg))
             time.sleep(interval)
         except KeyboardInterrupt:
             console.print("\n[dim]watch stopped[/dim]")
@@ -676,6 +676,67 @@ def report_cmd(
             console.print("[dim]\U0001f514 notifications marked read[/dim]")
     except Exception:  # noqa: BLE001
         pass
+
+
+@app.command()
+def prune(
+    dry_run: bool = typer.Option(False, "--dry-run",
+                                 help="show what would be removed; change nothing"),
+    json_out: bool = JSON_OPT,
+):
+    """Apply the [store] retention policy to the local data store now.
+
+    Removes aged-out snapshots, downsampled telemetry, old patrol bodies and
+    expired operational history per config.toml [store]; the audit chain, live
+    memories and the newest snapshot of every kind are never touched. The file
+    shrinks (VACUUM) only when at least vacuum_min_reclaim_mb comes back.
+    """
+    cfg, store = _ctx()
+    ret = retention_from(cfg)
+    summary = store.prune_retention(ret, dry_run=dry_run)
+    if json_out:
+        jsonout.emit("prune", summary)
+        return
+    _notify_banner(cfg)
+    if not summary["enabled"]:
+        console.print("[yellow]pruning is disabled[/yellow] [dim]— set prune_enabled = true "
+                      "under (store) in config.toml[/dim]")
+        return
+    rows = {k: v for k, v in summary["tables"].items() if v}
+    t = Table(title="🔧 wrench prune" + (" (dry run)" if dry_run else ""),
+              border_style="bright_blue")
+    t.add_column("table")
+    t.add_column("rows" + (" to remove" if dry_run else " removed"), justify="right")
+    t.add_column("est. payload", justify="right")
+    for label in sorted(rows):
+        est = summary["est_bytes"].get(label)
+        t.add_row(label, f"{rows[label]:,}", _fmt_bytes(est) if est else "")
+    if rows:
+        console.print(t)
+    else:
+        console.print("[green]nothing to prune[/green] [dim]— the store is within policy[/dim]")
+    if dry_run:
+        console.print(f"[dim]db size: {_fmt_bytes(summary['db_bytes_before'])} — run without "
+                      f"--dry-run to apply[/dim]")
+        return
+    if summary["vacuumed"]:
+        console.print(f"[green]reclaimed {_fmt_bytes(summary['bytes_reclaimed'])}[/green] "
+                      f"[dim]({_fmt_bytes(summary['db_bytes_before'])} → "
+                      f"{_fmt_bytes(summary['db_bytes_after'])})[/dim]")
+    else:
+        console.print(f"[dim]db size: {_fmt_bytes(summary['db_bytes_after'])} — "
+                      f"{_fmt_bytes(summary['reclaimable_bytes'])} reclaimable, below the "
+                      f"{ret.vacuum_min_reclaim_mb} MB vacuum threshold (pages are reused "
+                      f"in place)[/dim]")
+
+
+def _fmt_bytes(n: int | None) -> str:
+    n = int(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024
+    return f"{n} B"
 
 
 def is_loopback_hint(bind: str) -> bool:
