@@ -477,6 +477,24 @@ wrench_fleet_nodes_silent 1</pre></div></div>
     <img src="assets/learn.png" alt="The dashboard's Memory panel, with a note waiting for approval and four remembered items, beside the Schedule panel showing a live heartbeat, a proposed job and three scheduled jobs with their last results" loading="lazy" width="1440" height="550"></figure>
 </div></section>
 
+<section><div class="wrap">
+  <div class="center"><p class="eyebrow">New in 3.2</p><h2>It talks to your assistant. It cleans up after itself.</h2></div>
+  <div class="grid g2" style="margin-top:34px">
+    <div class="card reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v1h1a3 3 0 0 1 3 3v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-6a3 3 0 0 1 3-3h1V6a4 4 0 0 1 4-4z"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/></svg></div>
+      <h3>MCP server — tools for AI assistants</h3>
+      <p><code>wrench mcp</code> serves this box to Claude Desktop, OpenClaw, Cursor or any Model Context Protocol client —
+      status, health score, patrol reports, doctor checks, notifications, fleet rollup. <b>Read-only by construction:</b>
+      every tool observes, none mutates — no patrols started, nothing marked read, nothing fixed. Your assistant gets
+      evidence; running things stays with you. Stdlib only, one line to wire up.</p></div>
+    <div class="card reveal"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5c0 1.7-4 3-9 3S3 6.7 3 5s4-3 9-3 9 1.3 9 3z"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></svg></div>
+      <h3>The data store tends itself</h3>
+      <p>A <code>[store]</code> retention policy keeps months of samples and reports from becoming gigabytes: old telemetry
+      is downsampled before it is dropped (forecasts keep their trend line), the newest snapshot of every kind and the
+      audit chain are never touched, and the operational history keeps a one-year floor. Patrols apply it quietly;
+      <code>wrench prune --dry-run</code> shows exactly what would go, table by table, before anything does.</p></div>
+  </div>
+</div></section>
+
 <section id="fleet"><div class="wrap">
   <div class="center"><p class="eyebrow">Fleet</p><h2>One line per machine.</h2>
     <p class="lead">Any wrench install can be a hub. Connecting a machine is one command: the hub's address and its password. <a href="#multi">Step-by-step tutorial ↓</a></p></div>

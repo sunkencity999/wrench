@@ -17,7 +17,7 @@ stdout** — no banners, no spinners, no color codes — so it pipes straight in
   "schema": "wrench.status.v1",
   "generated_at": 1793909627.5,
   "host": "devbox",
-  "version": "1.7.0",
+  "version": "3.2.0",
   "...": "command-specific fields"
 }
 ```
@@ -66,6 +66,14 @@ stdout** — no banners, no spinners, no color codes — so it pipes straight in
 | `wrench heartbeat --json` | `wrench.heartbeat.v1` | `ts`, `ran[]` (as `jobs run`), `skipped` (why this beat did nothing, else `""`), `proposals[]` | 0 |
 | `wrench heartbeat --status --json` | `wrench.heartbeat.status.v1` | `last_tick`, `age_s`, `alive` (`null` if it has never run), `ticks`, `last_ran[]`, `jobs{active,paused,proposed}`, `next{name, at}` | **1 when not alive** |
 | `wrench version --json` | `wrench.version.v1` | envelope only | 0 |
+| `wrench prune --json [--dry-run]` | `wrench.prune.v1` | `enabled`, `dry_run`, `tables{}` — rows removed (or, dry-run, to remove) per table, `est_bytes{}` — payload estimate per table, `db_bytes_before`, `db_bytes_after`, `reclaimable_bytes`, `bytes_reclaimed`, `vacuumed` | 0 |
+
+The same data shapes are served to AI assistants over MCP: `wrench mcp` is a
+read-only [Model Context Protocol](https://modelcontextprotocol.io) server on
+stdio whose tools (`wrench_status`, `wrench_health_score`,
+`wrench_latest_report`, `wrench_doctor`, `wrench_notifications`,
+`wrench_fleet_summary`) return the bodies documented above — without the
+envelope, since MCP supplies its own framing.
 
 Examples:
 
@@ -183,13 +191,13 @@ Recent sealed events plus the chain verdict. Each entry is a full chain record.
   "schema": "wrench.audit.v1",
   "generated_at": 1793914272.825,
   "host": "devbox",
-  "version": "2.2.0",
+  "version": "3.2.0",
   "count": 7,
   "shown": 7,
   "intact": true,
   "entries": [
     {"ts": 1793914200.1, "actor": "wrench", "kind": "genesis",
-     "detail": {"msg": "audit chain initialized", "version": "2.2.0"},
+     "detail": {"msg": "audit chain initialized", "version": "3.2.0"},
      "prev_hash": "0000…0000", "hash": "4dd6…ef75"},
     {"ts": 1793914260.4, "actor": "alice", "kind": "fixxer:disk-clean",
      "detail": {"tier": "repair", "command": "…", "approved": true, "result": "…"},
@@ -207,7 +215,7 @@ Re-walks the on-disk chain. **Exit 0 = INTACT, exit 1 = tampered.**
   "schema": "wrench.audit.verify.v1",
   "generated_at": 1793914272.9,
   "host": "devbox",
-  "version": "2.2.0",
+  "version": "3.2.0",
   "intact": false,
   "count": 7,
   "broken_index": 3,
@@ -225,7 +233,7 @@ Approval-token states (hashes only; plaintext tokens are never stored or emitted
   "schema": "wrench.approvals.v1",
   "generated_at": 1793914300.0,
   "host": "devbox",
-  "version": "2.2.0",
+  "version": "3.2.0",
   "count": 1,
   "approvals": [
     {"action": "blueprint --execute", "detail": "harden sshd",
@@ -249,7 +257,7 @@ cadence_s`.
   "schema": "wrench.fleet.v1",
   "generated_at": 1793914400.0,
   "host": "hub",
-  "version": "2.2.0",
+  "version": "3.2.0",
   "summary": {"total": 3, "green": 1, "yellow": 1, "red": 0, "silent": 1},
   "nodes": [
     {"node_id": "web-01", "hostname": "web-01", "status": "attention",
@@ -278,7 +286,7 @@ unreachable and the report will retry next patrol.
   "schema": "wrench.fleet.report.v1",
   "generated_at": 1793914400.0,
   "host": "web-01",
-  "version": "2.2.0",
+  "version": "3.2.0",
   "pushed": true,
   "queued": false,
   "detail": "HTTP 200",

@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 — the store tends itself, and MCP for assistants
+
+### New
+
+- **`wrench mcp` — wrench as tools for AI assistants.** A read-only
+  [Model Context Protocol](https://modelcontextprotocol.io) server over stdio
+  (protocol 2024-11-05, stdlib only — zero new dependencies). Point Claude
+  Desktop, OpenClaw, Cursor or any MCP client at `wrench mcp` and it can ask
+  the box how it is doing: `wrench_status`, `wrench_health_score`,
+  `wrench_latest_report`, `wrench_doctor`, `wrench_notifications`,
+  `wrench_fleet_summary` — the same data shapes as the `--json` commands.
+  Every tool carries `readOnlyHint`; none mutates — no patrols are run,
+  nothing is marked read, no fixes. Running things stays with the operator.
+- **`[store]` retention policy + `wrench prune`.** The data store now tends
+  itself: per-kind snapshot caps (the newest snapshot of every kind — the live
+  drift/security baseline — is never touched), raw-telemetry age-out with
+  downsampling of the old band, patrol-report retention, and a one-year floor
+  on the operational history (`actions`, approvals, job runs) regardless of
+  the knobs. The audit chain and live memories are never pruned. VACUUM runs
+  only when at least `vacuum_min_reclaim_mb` would come back, since it
+  rewrites the file. Scheduled patrols, `wrench watch` and the dashboard apply
+  the policy quietly; `wrench prune [--dry-run] [--json]` applies it on
+  demand with a per-table breakdown (`wrench.prune.v1`); the heartbeat gains a
+  `prune` action; `wrench doctor` shows the store size (flagged at 512 MB)
+  and whether pruning is enabled.
 
 ### Fixed
 

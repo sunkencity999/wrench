@@ -38,7 +38,7 @@
 - **Learn** — [memory](#wrench-remember--wrench-memory--it-learns-how-you-run-this-machine) · [jobs & heartbeat](#wrench-jobs--wrench-heartbeat--work-it-does-without-being-asked)
 - **Alerts** — [reach the admin anywhere: email, Telegram, Slack…](#wrench-notify--reach-the-admin-anywhere)
 - **Models** — [connect a frontier model](#wrench-model--connect-a-frontier-model)
-- **Scale** — [tutorial: many machines, one dashboard](#tutorial-many-machines-one-dashboard) · [fleet](#wrench-fleet--many-nodes-one-view) · [JSON, metrics, SIEM](#wire-it-into-your-stack----json-metrics-syslogsiem) · [offline mode](#offline--air-gap-mode--a-first-class-zero-egress-guarantee)
+- **Scale** — [tutorial: many machines, one dashboard](#tutorial-many-machines-one-dashboard) · [fleet](#wrench-fleet--many-nodes-one-view) · [JSON, metrics, SIEM](#wire-it-into-your-stack----json-metrics-syslogsiem) · [MCP for AI assistants](#mcp-server--wrench-mcp-read-only-tools-for-ai-assistants) · [offline mode](#offline--air-gap-mode--a-first-class-zero-egress-guarantee)
 - **Understand it** — [How a patrol works](#how-a-patrol-works) · [The brain is swappable](#the-brain-is-swappable) · [Policy tiers](#policy-tiers--the-leash) · [Architecture](#architecture) · [Philosophy](#philosophy) · [FAQ](#faq)
 
 | guide | read it when |
@@ -158,7 +158,9 @@ main today — click through to its section.
 | [`wrench fleet`](#wrench-fleet--many-nodes-one-view) | many machines → one console; one-command enrollment, signed reports, silent-node detection |
 | [`--json` / `/metrics` / SIEM](#wire-it-into-your-stack----json-metrics-syslogsiem) | machine-readable JSON everywhere, a Prometheus exporter, syslog/SIEM sinks |
 | [webhook approvals · maintenance windows](#wire-it-into-your-stack----json-metrics-syslogsiem) | async out-of-band approval tokens; change-windows that gate executing fixes |
+| [`wrench mcp`](#mcp-server--wrench-mcp-read-only-tools-for-ai-assistants) | a read-only MCP server: any AI assistant can ask this box how it is doing |
 | [`offline = true`](#offline--air-gap-mode--a-first-class-zero-egress-guarantee) | **declared zero-egress mode** for classified / OT / shipboard boxes: refuse every public call, keep the local brain + LAN fleet |
+| [`wrench prune`](#wrench-prune--the-data-store-tends-itself) | apply the `[store]` retention policy on demand; `--dry-run` previews, the file shrinks only when worth it |
 
 ## 60-second quickstart
 
@@ -1652,6 +1654,34 @@ already run — Grafana, Splunk, ELK, plain cron and `jq` — it plugs in:
 Schemas, metric families, and alert ideas: [docs/json-output.md](docs/json-output.md).
 
 
+### MCP server — `wrench mcp`, read-only tools for AI assistants
+
+Your AI assistant probably already speaks the
+[Model Context Protocol](https://modelcontextprotocol.io). `wrench mcp` is a
+read-only MCP server over stdio — stdlib only, zero new dependencies — so
+Claude Desktop, OpenClaw, Cursor or any MCP client can ask the box how it is
+doing and get evidence, not vibes:
+
+| tool | returns |
+|---|---|
+| `wrench_status` | gauges, docker/GPU, anomalies from the last 24h, health brief |
+| `wrench_health_score` | the 0–100 score with pillars and top issues |
+| `wrench_latest_report` | the most recent patrol report(s) with findings |
+| `wrench_doctor` | config/provider health, audit-chain integrity, store size |
+| `wrench_notifications` | the notification inbox — without marking anything read |
+| `wrench_fleet_summary` | node rollup by status color, when this box is a hub |
+
+Every tool is annotated `readOnlyHint`; none mutates. No patrols are started,
+nothing is marked read, nothing is fixed — running things stays with you and
+the scheduler. The data shapes are exactly the documented
+[`--json` bodies](docs/json-output.md). Wiring it up is one block, e.g. for
+Claude Desktop:
+
+```json
+{ "mcpServers": { "wrench": { "command": "wrench", "args": ["mcp"] } } }
+```
+
+
 ### Offline / air-gap mode — a first-class zero-egress guarantee
 
 Plenty of the machines that most need watching have **no internet**: classified
@@ -1687,6 +1717,31 @@ verifies the brain endpoint is local/private, so `doctor` passes clean on a
 fully disconnected box with a local model. Default is `offline = false` — **zero
 behavior change** until you declare it. Pair it with [`wrench bundle`](#wrench-bundle--the-air-gap-evidence-bundle)
 and a USB stick for the complete sneakernet workflow.
+
+
+### `wrench prune` — the data store tends itself
+
+Months of 30-second samples and patrol reports add up. The `[store]` section
+of config.toml is a retention policy, and scheduled patrols, `wrench watch`
+and the dashboard apply it quietly in the background; `wrench prune` applies
+it right now:
+
+```bash
+wrench prune --dry-run     # what would go, per table, and the payload size
+wrench prune               # apply; VACUUMs only when enough space comes back
+wrench prune --json        # wrench.prune.v1 — rows per table, bytes reclaimed
+```
+
+What it keeps, always: the **audit chain** (a separate hash-chained file,
+never touched), **live memories**, baselines, fleet state, the **newest
+snapshot of every kind** (your live drift/security baseline), and a one-year
+floor on the operational history (actions, approvals, job runs) no matter how
+aggressive the knobs. Old telemetry is downsampled before it is dropped — one
+sample per sensor per 10 minutes — so `wrench forecast` keeps its trend line.
+The file itself shrinks only when at least `vacuum_min_reclaim_mb` (default
+32) would come back, because VACUUM rewrites the whole database. `wrench
+doctor` shows the store size and flags it when pruning is off or the file is
+large; the heartbeat can run it on a schedule (`wrench jobs add prune ...`).
 
 
 ### `wrench init` / `wrench doctor` / `wrench install-service`
