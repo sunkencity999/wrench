@@ -839,7 +839,8 @@ def serve(db_path, port: int = 8787, host_label: str = "localhost",
                     s = Store(db_path)
                     try:
                         sample_all(s)
-                        s.maybe_prune(getattr(cfg, "retention_days", 30) if cfg else 30)
+                        from .store import Retention, retention_from
+                        s.maybe_prune_retention(retention_from(cfg) if cfg else Retention())
                         if cfg is not None:
                             from . import posture
                             posture.record(cfg, s, min_gap_s=1800)

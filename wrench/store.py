@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 # Bump when a migration is added to ``_MIGRATIONS``. The value is persisted in
@@ -235,6 +236,49 @@ _MIGRATIONS: dict[int, list[tuple[str, str, str]]] = {
 # Rows that record what the box *did* (patrol reports, the action log, token
 # spend, approvals) outlive raw telemetry: they are the operational history.
 HISTORY_RETENTION_FLOOR_DAYS = 365
+
+
+@dataclass(frozen=True)
+class Retention:
+    """``[store]`` retention policy (see config.toml). Conservative defaults.
+
+    The audit chain (``audit.jsonl``) lives OUTSIDE sqlite and is never touched
+    by pruning; the ``actions`` table that seals onto it keeps the one-year
+    history floor regardless of these knobs.
+    """
+
+    enabled: bool = True
+    snapshot_days: int = 30          # drift/scan snapshot age window
+    snapshot_keep_per_kind: int = 50  # cap per-kind history (only the newest row is ever read)
+    sample_days: int = 90            # raw telemetry rows
+    sample_downsample_days: int = 7  # samples older than this thin out ...
+    sample_downsample_s: int = 600   # ... to one row per sensor per bucket
+    patrol_days: int = 180           # patrol report bodies
+    vacuum_min_reclaim_mb: int = 32  # VACUUM only when at least this much would come back
+
+
+def retention_from(cfg) -> Retention:
+    """Parse ``[store]`` out of cfg.raw; unknown/bad values fall to defaults."""
+    sec = (getattr(cfg, "raw", None) or {}).get("store", {})
+    if not isinstance(sec, dict):
+        sec = {}
+    d = Retention()
+
+    def _int(key: str, default: int, lo: int = 1, hi: int = 36500) -> int:
+        try:
+            return max(lo, min(hi, int(sec.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+    return Retention(
+        enabled=bool(sec.get("prune_enabled", True)),
+        snapshot_days=_int("snapshot_days", d.snapshot_days),
+        snapshot_keep_per_kind=_int("snapshot_keep_per_kind", d.snapshot_keep_per_kind),
+        sample_days=_int("sample_days", d.sample_days),
+        sample_downsample_days=_int("sample_downsample_days", d.sample_downsample_days),
+        sample_downsample_s=_int("sample_downsample_s", d.sample_downsample_s, lo=30),
+        patrol_days=_int("patrol_days", d.patrol_days),
+        vacuum_min_reclaim_mb=_int("vacuum_min_reclaim_mb", d.vacuum_min_reclaim_mb, lo=0),
+    )
 
 
 def _max_number(mapping) -> float | None:
@@ -903,6 +947,119 @@ class Store:
         deleted = self.prune(retention_days)
         self.cache_put("_last_prune", {"deleted": deleted})
         return deleted
+
+    # ---- retention engine (``[store]`` policy; `wrench prune`) ----
+
+    def _file_bytes(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except OSError:
+            return 0
+
+    def prune_retention(self, ret: Retention, dry_run: bool = False,
+                        now: float | None = None) -> dict:
+        """Apply the ``[store]`` retention policy. Returns a summary dict:
+
+            {enabled, dry_run, tables: {table: rows}, est_bytes: {table: bytes},
+             db_bytes_before, db_bytes_after, reclaimable_bytes,
+             bytes_reclaimed, vacuumed}
+
+        What it never touches: the audit chain (a separate hash-chained JSONL
+        file), live memories, baselines, fleet state, and the newest snapshot
+        of every kind (the live drift/security/compliance baseline). The
+        ``actions``/``tokens_spent``/``approvals``/``job_runs`` operational
+        history keeps the one-year floor regardless of the policy.
+
+        VACUUM rewrites the whole database file (it needs up to the file's own
+        size in free disk and blocks writers for the duration), so it only runs
+        when at least ``vacuum_min_reclaim_mb`` would come back — DELETE alone
+        frees pages for reuse but never shrinks the file. Safe beside readers:
+        the store is in WAL mode with a 30s busy timeout, and a VACUUM that
+        loses the lock race is reported, not raised.
+        """
+        now = now if now is not None else time.time()
+        before = self._file_bytes()
+        out: dict = {"enabled": ret.enabled, "dry_run": dry_run,
+                     "tables": {}, "est_bytes": {}, "db_bytes_before": before,
+                     "db_bytes_after": before, "reclaimable_bytes": 0,
+                     "bytes_reclaimed": 0, "vacuumed": False}
+        if not ret.enabled:
+            return out
+        history_cutoff = now - max(ret.patrol_days, HISTORY_RETENTION_FLOOR_DAYS) * 86400
+
+        # (table, victim-rows subquery, params, payload column for size estimate)
+        snap_victims = (
+            "SELECT rowid FROM (SELECT rowid, ts, ROW_NUMBER() OVER "
+            "(PARTITION BY kind ORDER BY ts DESC) AS rn FROM snapshots "
+            "WHERE kind != 'posture_history') WHERE rn > ? OR (rn > 1 AND ts < ?)")
+        snap_args = (ret.snapshot_keep_per_kind, now - ret.snapshot_days * 86400)
+        sample_cut = now - ret.sample_days * 86400
+        down_cut = now - ret.sample_downsample_days * 86400
+        sample_victims = (
+            "SELECT rowid FROM samples WHERE ts < ? OR (ts < ? AND rowid NOT IN "
+            "(SELECT MIN(rowid) FROM samples WHERE ts < ? "
+            " GROUP BY sensor, CAST(ts / ? AS INTEGER)))")
+        sample_args = (sample_cut, down_cut, down_cut, ret.sample_downsample_s)
+        plans: list[tuple[str, str, tuple, str | None]] = [
+            ("snapshots", snap_victims, snap_args, "payload"),
+            ("samples", sample_victims, sample_args, "payload"),
+            ("anomalies", "SELECT rowid FROM anomalies WHERE ts < ?", (sample_cut,), None),
+            ("diffs", "SELECT rowid FROM diffs WHERE ts < ?", (sample_cut,), "details"),
+            ("snapshots:posture_history",
+             "SELECT rowid FROM snapshots WHERE kind = 'posture_history' AND ts < ?",
+             (history_cutoff,), None),
+            ("patrols", "SELECT rowid FROM patrols WHERE ts < ?",
+             (now - ret.patrol_days * 86400,), "report_md"),
+            ("actions", "SELECT rowid FROM actions WHERE ts < ?", (history_cutoff,), None),
+            ("tokens_spent", "SELECT rowid FROM tokens_spent WHERE ts < ?",
+             (history_cutoff,), None),
+            ("approvals", "SELECT rowid FROM approvals WHERE expires < ?",
+             (history_cutoff,), None),
+            ("job_runs", "SELECT rowid FROM job_runs WHERE ts < ?", (history_cutoff,), None),
+            ("memories",
+             "SELECT rowid FROM memories WHERE status IN ('forgotten','rejected') "
+             "AND updated < ?", (now - 30 * 86400,), None),
+        ]
+        for label, victims, args, size_col in plans:
+            table = label.split(":", 1)[0]
+            n = self.db.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE rowid IN ({victims})", args).fetchone()[0]
+            out["tables"][label] = out["tables"].get(label, 0) + n
+            if size_col and n:
+                est = self.db.execute(
+                    f"SELECT COALESCE(SUM(LENGTH({size_col})),0) FROM {table} "
+                    f"WHERE rowid IN ({victims})", args).fetchone()[0]
+                out["est_bytes"][label] = out["est_bytes"].get(label, 0) + int(est or 0)
+            if not dry_run and n:
+                self.db.execute(
+                    f"DELETE FROM {table} WHERE rowid IN ({victims})", args)
+        if dry_run:
+            return out
+        self.db.commit()
+        page_size = self.db.execute("PRAGMA page_size").fetchone()[0]
+        freelist = self.db.execute("PRAGMA freelist_count").fetchone()[0]
+        out["reclaimable_bytes"] = page_size * freelist
+        if out["reclaimable_bytes"] >= ret.vacuum_min_reclaim_mb * 1024 * 1024:
+            try:
+                self.db.execute("VACUUM")
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                out["vacuumed"] = True
+            except sqlite3.OperationalError as e:
+                out["vacuum_error"] = str(e)[:200]
+        out["db_bytes_after"] = self._file_bytes()
+        out["bytes_reclaimed"] = max(0, before - out["db_bytes_after"])
+        return out
+
+    def maybe_prune_retention(self, ret: Retention, every_s: float = 6 * 3600,
+                              now: float | None = None) -> dict | None:
+        """``prune_retention`` at most once per ``every_s`` (post-patrol hook)."""
+        if not ret.enabled:
+            return None
+        if self.cache_get("_last_prune", every_s) is not None:
+            return None
+        summary = self.prune_retention(ret, now=now)
+        self.cache_put("_last_prune", {"deleted": summary["tables"]})
+        return summary
 
     def table_counts(self) -> dict[str, int]:
         out = {}

@@ -567,7 +567,8 @@ def run_patrol(cfg: Config, store, client: LLMClient | None = None, on_step=None
     # retention: scheduled patrols are the only thing that runs on most boxes,
     # so they own housekeeping (throttled; never fatal)
     try:
-        store.maybe_prune(getattr(cfg, "retention_days", 30))
+        from .store import retention_from
+        store.maybe_prune_retention(retention_from(cfg))
     except Exception:  # noqa: BLE001
         pass
     try:

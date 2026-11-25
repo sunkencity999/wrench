@@ -242,6 +242,20 @@ web_port = 8787
 # work. Default false = zero behavior change. (env: WRENCH_OFFLINE=1)
 # offline = false
 
+[store]
+# Retention for the local data store (wrench.db). `wrench prune` applies it
+# now (--dry-run to preview); scheduled patrols apply it quietly in the
+# background. The audit chain, live memories and the newest snapshot of every
+# kind (the live drift/security baseline) are never pruned.
+# prune_enabled          = true
+# snapshot_days          = 30    # drift/scan snapshot history by age...
+# snapshot_keep_per_kind = 50    # ...and by count (only the newest is ever read)
+# sample_days            = 90    # raw telemetry; forecast needs ~30 days
+# sample_downsample_days = 7     # older samples thin out to one per...
+# sample_downsample_s    = 600   # ...this many seconds, per sensor
+# patrol_days            = 180   # patrol report bodies
+# vacuum_min_reclaim_mb  = 32    # shrink the file only when this much comes back
+
 [notify]
 # After each patrol, wrench taps you on the shoulder when findings meet the
 # threshold: a JSONL inbox entry (CLI banner + dashboard toast), a desktop
