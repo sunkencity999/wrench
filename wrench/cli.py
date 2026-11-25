@@ -5625,7 +5625,17 @@ def _doctor_facts(cfg, store) -> dict:
     if _fleet.hub_active(store, st):
         roles.append(f"hub ({len(store.fleet_nodes())} node(s) known)")
     facts["fleet"] = " · ".join(roles)
+    try:
+        db_bytes = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
+    except OSError:
+        db_bytes = 0
+    facts["store"] = {"db_bytes": db_bytes,
+                      "prune_enabled": retention_from(cfg).enabled,
+                      "large": db_bytes >= _DB_LARGE_BYTES}
     return facts
+
+
+_DB_LARGE_BYTES = 512 * 1024 * 1024  # doctor flags the store at this size
 
 
 @app.command()
@@ -5716,9 +5726,19 @@ def doctor(provider: str = PROVIDER_OPT, model: str = MODEL_OPT,
                             "unreachable in offline mode", style="red"))
     else:
         t.add_row("offline mode", Text("off (normal egress)", style="dim"))
-    t.add_row("data store", Text(f"{cfg.db_path} "
-                                 f"({cfg.db_path.stat().st_size // 1024} KB)"
-                                 if cfg.db_path.exists() else "(will be created)", style="dim"))
+    _db_bytes = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
+    _ret = retention_from(cfg)
+    if not cfg.db_path.exists():
+        t.add_row("data store", Text("(will be created)", style="dim"))
+    elif _db_bytes >= _DB_LARGE_BYTES:
+        t.add_row("data store", Text(f"⚠ {cfg.db_path} ({_fmt_bytes(_db_bytes)}) — large; "
+                                     "run `wrench prune --dry-run`", style="yellow"))
+    else:
+        t.add_row("data store", Text(f"{cfg.db_path} ({_fmt_bytes(_db_bytes)})", style="dim"))
+    t.add_row("retention", Text("✔ pruning on — patrols apply the (store) policy",
+                                style="green") if _ret.enabled
+              else Text("⚠ pruning disabled — the data store grows without bound "
+                        "(prune_enabled = false)", style="yellow"))
 
     # sensors
     try:
