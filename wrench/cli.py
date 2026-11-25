@@ -5263,7 +5263,7 @@ def jobs_add(
     schedule: str = typer.Argument(..., help="'every 15m' · 'daily 08:30' · 'weekdays 9am' · "
                                              "'mon,thu 18:00' · 'in 2h' · cron"),
     action: str = typer.Argument(..., help="patrol | brief | score | security | comply | backups "
-                                           "| cve | certs | drift | forecast | remind | ask"),
+                                           "| cve | certs | drift | forecast | prune | remind | ask"),
     prompt: str = typer.Option("", "--prompt", "-p",
                                help="for `ask`: the task; for `remind`: the reminder text"),
     notify: str = typer.Option("", "--notify", help="always | attention | never"),

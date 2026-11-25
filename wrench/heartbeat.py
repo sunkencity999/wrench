@@ -402,6 +402,19 @@ def _act_forecast(cfg, store, args: dict) -> tuple[str, str]:
     return _worst_to_status(rep.get("worst", "")), forecast.patrol_summary_line(cfg, store)
 
 
+def _act_prune(cfg, store, args: dict) -> tuple[str, str]:
+    from .store import retention_from
+    summary = store.prune_retention(retention_from(cfg), dry_run=bool(args.get("dry_run")))
+    if not summary["enabled"]:
+        return "ok", "prune: disabled by [store] prune_enabled"
+    rows = sum(summary["tables"].values())
+    if summary["dry_run"]:
+        return "ok", f"prune (dry run): {rows:,} row(s) would be removed"
+    mb = summary["bytes_reclaimed"] / (1024 * 1024)
+    tail = f", reclaimed {mb:.0f} MB" if summary["vacuumed"] else ""
+    return "ok", f"prune: {rows:,} row(s) removed{tail}"
+
+
 def _act_remind(cfg, store, args: dict) -> tuple[str, str]:
     return "ok", str(args.get("text") or args.get("prompt") or "reminder")[:400]
 
@@ -462,6 +475,7 @@ ACTIONS: dict = {
     "certs":    (_act_certs, "TLS certificate inventory and expiry", "attention"),
     "drift":    (_act_drift, "what changed on this machine", "attention"),
     "forecast": (_act_forecast, "capacity projections", "attention"),
+    "prune":    (_act_prune, "apply the [store] retention policy to the data store", "never"),
     "remind":   (_act_remind, "send the operator a reminder (text)", "always"),
     "ask":      (_act_ask, "give the agent a question or task (prompt); needs a model", "always"),
 }

@@ -490,7 +490,7 @@ TOOL_SPECS = [
                  "schedule": "string — 'every 30m' | 'daily 08:30' | 'weekdays 9am' | "
                              "'in 2h' | 'at 2026-12-01 09:00' | cron",
                  "action": "patrol | brief | score | security | comply | backups | cve | "
-                           "certs | drift | forecast | remind | ask",
+                           "certs | drift | forecast | prune | remind | ask",
                  "prompt": "string — for 'ask' the task, for 'remind' the reminder"},
         "desc": "Schedule recurring work or a one-off follow-up (e.g. check in 2h that a "
                 "restart held). Offer this when the human would otherwise have to remember "
