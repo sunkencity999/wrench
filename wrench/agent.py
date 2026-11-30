@@ -124,11 +124,12 @@ class Agent:
         def _user(content: str) -> dict:
             return {"role": "user", "content": content}
 
-        messages = [{"role": "system", "content": _system_prompt(
-            self.cfg, self.store, f"{user_goal}\n{context}")}]
+        # One system message only: some chat templates (Qwen on vLLM, among
+        # others) reject a request whose system message is not the very first.
+        system = _system_prompt(self.cfg, self.store, f"{user_goal}\n{context}")
         if context:
-            messages.append({"role": "system", "content": f"Current telemetry context:\n{context}"})
-        messages.append(_user(user_goal))
+            system += f"\n\nCurrent telemetry context:\n{context}"
+        messages = [{"role": "system", "content": system}, _user(user_goal)]
 
         steps: list[dict] = []
         tokens = 0
