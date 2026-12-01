@@ -28,7 +28,7 @@
     <span class="dim" id="shown" style="font-size:12.5px"></span>
   </div>
   <div class="tablewrap">
-    <table>
+    <table class="fleet">
       <thead><tr>
         <th><button data-sort="state">Status</button></th>
         <th><button data-sort="node_id">Node</button></th>
@@ -95,16 +95,16 @@ function render(d) {
   $('rows').innerHTML = shown.map((n) => {
     const w = worst(n), label = n.silent ? 'silent' : n.color;
     return `<tr data-id="${esc(n.node_id)}" tabindex="0">
-      <td>${badge(label)}</td>
-      <td><b>${esc(n.node_id)}</b>${n.local ? ' <span class="tag">this machine</span>' : ''}${n.hostname && n.hostname !== n.node_id ? `<div class="dim" style="font-size:12px">${esc(n.hostname)}</div>` : ''}
+      <td class="c-status">${badge(label)}</td>
+      <td class="c-node"><b>${esc(n.node_id)}</b>${n.local ? ' <span class="tag">this machine</span>' : ''}${n.hostname && n.hostname !== n.node_id ? `<div class="dim" style="font-size:12px">${esc(n.hostname)}</div>` : ''}
         ${(n.meta.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</td>
-      <td class="r num">${pctOf(n.meta.score) == null ? '<span class="dim">—</span>' : `<b>${Math.round(pctOf(n.meta.score))}</b> <span class="dim">${esc(n.meta.grade || '')}</span>`}</td>
-      <td>${esc(n.meta.os_label || '—')}<div class="dim" style="font-size:12px">${esc(n.meta.arch || '')} · v${esc(n.wrench_version || '?')}</div></td>
-      <td>${bar(Object.keys((n.gauges || {}).disk_pct || {}).length ? maxDisk(n) : null)}</td>
-      <td>${bar((n.gauges || {}).mem_pct)}</td>
-      <td style="max-width:340px">${n.silent ? `<span class="dim">no report for ${dur(n.age_s)} — expected every ${dur(n.effective_cadence_s)}</span>`
+      <td class="r num c-health">${pctOf(n.meta.score) == null ? '<span class="dim">—</span>' : `<b>${Math.round(pctOf(n.meta.score))}</b> <span class="dim">${esc(n.meta.grade || '')}</span>`}</td>
+      <td class="c-sys">${esc(n.meta.os_label || '—')}<div class="dim" style="font-size:12px">${esc(n.meta.arch || '')} · v${esc(n.wrench_version || '?')}</div></td>
+      <td class="c-disk" data-label="Disk">${bar(Object.keys((n.gauges || {}).disk_pct || {}).length ? maxDisk(n) : null)}</td>
+      <td class="c-mem" data-label="Memory">${bar((n.gauges || {}).mem_pct)}</td>
+      <td class="c-find" style="max-width:340px">${n.silent ? `<span class="dim">no report for ${dur(n.age_s)} — expected every ${dur(n.effective_cadence_s)}</span>`
         : w ? esc(w.text) : `<span class="dim">${esc(n.summary || 'nothing')}</span>`}</td>
-      <td class="r num dim">${n.local ? 'live' : ago(Date.now() / 1000 - n.age_s)}</td></tr>`;
+      <td class="r num dim c-age">${n.local ? 'live' : ago(Date.now() / 1000 - n.age_s)}</td></tr>`;
   }).join('');
   const alone = !nodes.some((n) => !n.local);
   const addr = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? "<this machine's address>" : location.hostname;
