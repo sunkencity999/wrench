@@ -344,9 +344,13 @@ def extract_json(text: str) -> dict | None:
         lines = text.splitlines()
         lines = [ln for ln in lines if not ln.strip().startswith("```")]
         text = "\n".join(lines).strip()
-    # fast path
+    # fast path — only an object counts. A model that answers with a list of
+    # actions, or a bare string or number, falls through to the scan, which
+    # takes the first object it finds (or nothing).
     try:
-        return json.loads(text)
+        whole = json.loads(text)
+        if isinstance(whole, dict):
+            return whole
     except json.JSONDecodeError:
         pass
     # scan for first balanced object
