@@ -20,6 +20,11 @@ import time
 from pathlib import Path
 
 
+# fictional build ids: the fleet console marks a machine that is behind HEAD_COMMIT
+HEAD_COMMIT = "4c1f9ab2d07e"
+OLD_COMMIT = "9e3d51c08a4b"
+
+
 def _seed_learning(cfg, store, now: float) -> None:
     """Memory, scheduled jobs and a heartbeat pulse for the demo machine."""
     from wrench import heartbeat, memory
@@ -219,7 +224,7 @@ def main() -> None:
         for back in (3, 2, 1, 0):                      # a little history per node
             ts = now - back * 900 - (700 if node == "dc-edge-07" else 0)
             fleet.ingest(store, st, {
-                "node_id": node, "hostname": f"{node}.corp.example", "wrench_version": "3.0.0",
+                "node_id": node, "hostname": f"{node}.corp.example", "wrench_version": "3.2.0",
                 "ts": ts, "status": status,
                 "worst_severity": {"critical": "critical", "attention": "warning"}.get(status, "ok"),
                 "cadence_s": 300 if node == "dc-edge-07" else 900,
@@ -234,6 +239,8 @@ def main() -> None:
                          else "D" if score >= 60 else "F",
                          "tags": tags, "uptime_s": rnd.randint(3600, 5_000_000),
                          "policy_tier": "suggest", "brain": "ollama",
+                         # two machines have not picked up the newest build yet
+                         "commit": OLD_COMMIT if node in ("web-03", "build-win-03") else HEAD_COMMIT,
                          "pillars": {"capacity": score, "security": 90, "compliance": 85,
                                      "backups": 100 if node != "queue-02" else 75}},
             }, auth, now=ts)

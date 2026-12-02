@@ -1,0 +1,14 @@
+{
+ "sources": "d5b38dbe67a3fd26",
+ "endpoints": 31,
+ "pillars": [
+  "capacity",
+  "security",
+  "vulnerabilities",
+  "compliance",
+  "backups",
+  "certificates",
+  "forecast",
+  "patrol"
+ ]
+}

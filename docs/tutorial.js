@@ -203,8 +203,22 @@
       ]
     },
     {
+      id: "update",
+      label: "10 · update",
+      cmd: "wrench update",
+      out: [
+        { t: "wrench 3.2.0 (9535b01, installed with pipx)", cls: "" },
+        { t: "update available — 1 change(s) behind (9535b01 → 77e688a)", cls: "c-warn" },
+        { t: "  • Agent: a model reply that is a JSON list no longer crashes the patrol", cls: "c-dim" },
+        { t: "Install it now? [Y/n]: y", cls: "c-cyan" },
+        { t: "✔ updated 3.2.0 (9535b01) → 3.2.0 (77e688a)", cls: "c-ok" },
+        { t: "a running hub or dashboard restarts itself within a couple of minutes · check with wrench doctor", cls: "c-dim" },
+        { t: "One command brings a machine current, however wrench was installed, and it lists what changed before it installs. wrench also checks once a day and tells you once per new version; installing by itself is opt-in (wrench update --auto on) and waits for your maintenance window. The fleet console shows each machine's version and marks the ones that are behind.", cls: "c-dim", note: true }
+      ]
+    },
+    {
       id: "offline",
-      label: "10 · offline mode",
+      label: "11 · offline mode",
       cmd: "WRENCH_OFFLINE=1 wrench cve",
       chatFinale: true,
       out: [

@@ -17,6 +17,11 @@
   console and `wrench fleet status` show it, and the console marks a machine
   **update available** when the hub knows of a newer one. `wrench version`
   shows the commit too.
+- **A live demo on the website.** `scripts/build_demo.py` saves the real
+  dashboard and fleet console as static files, with the fictional machine and
+  fleet from `scripts/demo_seed.py`, so anyone can click through wrench in a
+  browser: <https://sunkencity999.github.io/wrench/demo/>. The website also
+  gains a "break something" walkthrough and the fleet console at phone size.
 - **A phone and small-screen dashboard.** Fleet rows become cards below 900px,
   the top bar stops sticking on small screens, touch devices get larger
   controls.
