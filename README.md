@@ -161,6 +161,7 @@ main today — click through to its section.
 | [`wrench mcp`](#mcp-server--wrench-mcp-read-only-tools-for-ai-assistants) | a read-only MCP server: any AI assistant can ask this box how it is doing |
 | [`offline = true`](#offline--air-gap-mode--a-first-class-zero-egress-guarantee) | **declared zero-egress mode** for classified / OT / shipboard boxes: refuse every public call, keep the local brain + LAN fleet |
 | [`wrench prune`](#wrench-prune--the-data-store-tends-itself) | apply the `[store]` retention policy on demand; `--dry-run` previews, the file shrinks only when worth it |
+| [`wrench update`](#wrench-update--stay-current) | install the latest wrench from where this copy came from; a daily check tells you, opt-in automatic installs, a running hub restarts itself |
 
 ## 60-second quickstart
 
@@ -1742,6 +1743,44 @@ The file itself shrinks only when at least `vacuum_min_reclaim_mb` (default
 32) would come back, because VACUUM rewrites the whole database. `wrench
 doctor` shows the store size and flags it when pruning is off or the file is
 large; the heartbeat can run it on a schedule (`wrench jobs add prune ...`).
+
+
+### `wrench update` — stay current
+
+```bash
+wrench update --check     # how far behind, and what changed
+wrench update             # show it, ask, install it
+wrench update --yes       # no question (scripts, Ansible)
+wrench update --auto on   # install new versions automatically from now on
+```
+
+`wrench update` reinstalls wrench from the place this copy came from, with the
+tool that installed it (pipx, or pip inside wrench's own environment), then
+starts the new copy once to prove it runs. The change is sealed in the audit
+chain. A source checkout is left alone: update that with `git pull`.
+
+**You do not restart anything.** A hub or dashboard that is running when the
+install changes notices within a couple of minutes and replaces itself with
+the new copy (Linux and macOS), under systemd, launchd or in a terminal, with
+no root. The scheduled heartbeat is a fresh process each time, so it is on the
+new version at its next beat.
+
+**Once a day the heartbeat looks for a newer version** and tells you, once per
+version, through your usual notifications. `wrench doctor` shows where things
+stand. Automatic installing is off until you turn it on; when it is on and you
+have `[maintenance] windows`, wrench waits for the window.
+
+```toml
+[update]
+# check  = true    # false: stop the daily look
+# auto   = false   # true: also install (wrench update --auto on)
+# reload = true    # false: a running hub/dashboard keeps the old code until restarted
+```
+
+In a fleet, every machine updates itself; the hub never pushes code. Each node
+reports the commit it runs, and the console marks a machine **update
+available** when the hub knows of a newer one. The check is one unauthenticated
+call to the GitHub API and is refused in [offline mode](#offline--air-gap-mode--a-first-class-zero-egress-guarantee).
 
 
 ### `wrench init` / `wrench doctor` / `wrench install-service`

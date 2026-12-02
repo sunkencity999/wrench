@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **`wrench update` — stay current.** Installs the latest wrench from where
+  this copy came from (pipx, or pip in wrench's own environment), proves the
+  new copy starts, and seals the change in the audit chain. `--check` only
+  looks and lists what changed; `--yes` for scripts; `--json`
+  (`wrench.update.v1`). The heartbeat looks once a day and tells you once per
+  version (`[update] check = false` to stop); `wrench update --auto on` makes
+  it install too, inside `[maintenance]` windows when set. A running hub or
+  dashboard re-executes itself onto the new copy (Linux, macOS) — no restart,
+  no root. Refused in offline mode.
+- **Fleet: which commit each machine runs.** Nodes report their commit; the
+  console and `wrench fleet status` show it, and the console marks a machine
+  **update available** when the hub knows of a newer one. `wrench version`
+  shows the commit too.
+- **A phone and small-screen dashboard.** Fleet rows become cards below 900px,
+  the top bar stops sticking on small screens, touch devices get larger
+  controls.
+
+### Fixed
+
+- Patrols on chat templates that require the system message first (Qwen on
+  vLLM) no longer fall back to deterministic mode.
+
 ## 3.2.0 — the store tends itself, and MCP for assistants
 
 ### New

@@ -65,7 +65,7 @@ _HELP_PANELS = {
     "policy": ARC_FIX, "commands": ARC_FIX,
     "remember": ARC_LEARN, "memory": ARC_LEARN, "jobs": ARC_LEARN, "heartbeat": ARC_LEARN,
     "fleet": ARC_SCALE, "web": ARC_SCALE, "password": ARC_SCALE, "metrics": ARC_SCALE,
-    "mcp": ARC_SCALE, "prune": ARC_SETUP,
+    "mcp": ARC_SCALE, "prune": ARC_SETUP, "update": ARC_SETUP,
     "init": ARC_SETUP, "model": ARC_SETUP, "notify": ARC_SETUP, "doctor": ARC_SETUP, "install-service": ARC_SETUP, "version": ARC_SETUP,
 }
 
@@ -401,10 +401,113 @@ JSON_OPT = typer.Option(False, "--json",
 @app.command()
 def version(json_out: bool = JSON_OPT):
     """Print version."""
+    from . import update as umod
+    info = umod.installed()
     if json_out:
-        jsonout.emit("version", {})
+        jsonout.emit("version", {"commit": info["commit"], "method": info["method"]})
         return
-    console.print(f"wrench {__version__}")
+    console.print(f"wrench {__version__}"
+                  + (f" ({umod.short(info['commit'])})" if info["commit"] else ""))
+
+
+@app.command()
+def update(
+    check: bool = typer.Option(False, "--check", help="only look for a newer version; change nothing"),
+    auto: str = typer.Option(None, "--auto", help="on | off — install updates on a schedule "
+                             "(once a day, inside the maintenance window when one is set)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="install without asking"),
+    force: bool = typer.Option(False, "--force", help="reinstall even when nothing newer is found"),
+    json_out: bool = JSON_OPT,
+):
+    """Update wrench to the latest version, from where it was installed.
+
+    \b
+    wrench update            what changed, then install it (asks first)
+    wrench update --check    only look
+    wrench update --auto on  install updates automatically from now on
+
+    The heartbeat looks for a newer version once a day and tells you; set
+    [update] check = false to stop that. A running hub or dashboard picks the
+    new version up by itself. Nothing is fetched in offline mode."""
+    from . import audit as _amod, update as umod
+    cfg, store = _ctx()
+    if auto is not None:
+        want = auto.strip().lower()
+        if want not in ("on", "off"):
+            console.print("[red]--auto takes on or off[/red]")
+            raise typer.Exit(2)
+        from .config import set_section_values
+        set_section_values("update", {"auto": want == "on"})
+        _amod.log_event(cfg, "update.auto", {"auto": want == "on"})
+        if json_out:
+            jsonout.emit("update", {"auto": want == "on"})
+            return
+        console.print("[green]✔[/green] automatic updates are "
+                      + ("[bold]on[/bold] — the heartbeat installs a new version within a day of "
+                         "its release" + (", inside the maintenance window"
+                                          if (cfg.raw or {}).get("maintenance", {}).get("windows")
+                                          else "")
+                         if want == "on" else
+                         "[bold]off[/bold] — wrench still tells you when one is available"))
+        return
+    info = umod.installed()
+    with console.status("[cyan]checking for a newer version..."):
+        res = umod.check(cfg, store, force=True)
+    if check:
+        if json_out:
+            jsonout.emit("update", {**res, "settings": umod.settings(cfg)})
+        else:
+            _print_update(res, info, umod)
+        raise typer.Exit(0 if res.get("ok") or res.get("skipped") else 1)
+    if not json_out:
+        _print_update(res, info, umod)
+    if res.get("skipped"):
+        raise typer.Exit(1)
+    if res.get("ok") and res.get("update_available") is False and not force:
+        if json_out:
+            jsonout.emit("update", {"ok": True, "changed": False, "check": res})
+        return
+    if info["method"] == "source":
+        console.print(f"[yellow]this is a source checkout[/yellow] ({info['source_dir']}) — "
+                      "update it with [bold]git pull[/bold] there")
+        raise typer.Exit(1)
+    if not yes:
+        if not _isatty():
+            console.print("[yellow]not installing without a yes[/yellow] — re-run with "
+                          "[bold]wrench update --yes[/bold]")
+            raise typer.Exit(1)
+        if not typer.confirm("Install it now?", default=True):
+            raise typer.Exit(0)
+    with console.status("[cyan]installing — this can take a minute..."):
+        out = umod.apply(cfg, store, force=force)
+    if json_out:
+        jsonout.emit("update", {k: out[k] for k in ("ok", "changed", "message", "before",
+                                                    "after", "behind", "changes")})
+    else:
+        console.print(("[green]✔[/green] " if out["ok"] else "[red]✖[/red] ")
+                      + escape(out["message"]))
+        if out["ok"] and out["changed"]:
+            console.print("[dim]a running hub or dashboard restarts itself within a couple of "
+                          "minutes · check with [bold]wrench doctor[/bold][/dim]")
+    raise typer.Exit(0 if out["ok"] else 1)
+
+
+def _print_update(res: dict, info: dict, umod) -> None:
+    ok = res.get("ok")
+    style = ("yellow" if res.get("update_available") else "green") if ok else "red"
+    if res.get("skipped"):
+        style = "yellow"
+    console.print(f"[bold]wrench {info['version']}[/bold]"
+                  + (f" [dim]({umod.short(info['commit'])}, installed with {info['method']})[/dim]"
+                     if info["commit"] else f" [dim](installed with {info['method']})[/dim]"))
+    console.print(Text(umod.summary_line(res), style=style))
+    if res.get("skipped"):
+        console.print(f"[dim]{escape(res['skipped'])}[/dim]")
+    for line in res.get("changes", []):
+        console.print(f"  [dim]•[/dim] {escape(line)}")
+    extra = (res.get("behind") or 0) - len(res.get("changes", []))
+    if extra > 0:
+        console.print(f"  [dim]… and {extra} more[/dim]")
 
 
 @app.command()
@@ -4750,7 +4853,9 @@ def fleet_status(json_out: bool = JSON_OPT):
             worst = n.get("summary", "")
         t.add_row(n["node_id"], n["hostname"] or "",
                   Text(label, style=_FLEET_COLOR_STYLE.get(n["color"], "white")),
-                  last, worst, n.get("wrench_version") or "?")
+                  last, worst, (n.get("wrench_version") or "?")
+                  + (f" {(n.get('meta') or {}).get('commit', '')[:7]}"
+                     if (n.get("meta") or {}).get("commit") else ""))
     console.print(t)
 
 
@@ -5753,6 +5858,24 @@ def doctor(provider: str = PROVIDER_OPT, model: str = MODEL_OPT,
                                 style="green") if _ret.enabled
               else Text("⚠ pruning disabled — the data store grows without bound "
                         "(prune_enabled = false)", style="yellow"))
+    try:
+        from . import update as _upd
+        _ust, _ures = _upd.settings(cfg), _upd.cached(store)
+        _how = ("installs automatically" if _ust["auto"] else "checked daily" if _ust["check"]
+                else "daily check off")
+        if _ures is None:
+            t.add_row("update", Text(f"not checked yet ({_how}) — wrench update --check",
+                                     style="dim"))
+        else:
+            t.add_row("update", Text(
+                ("⚠ " if _ures.get("update_available") else "✔ " if _ures.get("ok") else "— ")
+                + _upd.summary_line(_ures)
+                + (" — run `wrench update`" if _ures.get("update_available") else "")
+                + f" · {_how}",
+                style="yellow" if _ures.get("update_available")
+                else "green" if _ures.get("ok") else "dim"))
+    except Exception:  # noqa: BLE001 — doctor reports, it does not fail on a nicety
+        pass
 
     # sensors
     try:

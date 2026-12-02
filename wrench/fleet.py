@@ -624,6 +624,8 @@ def build_report(cfg, store, settings: FleetSettings | None = None,
     try:
         meta["policy_tier"] = str(getattr(cfg, "policy_tier", "") or "")[:20]
         meta["brain"] = str(getattr(cfg, "provider", "") or "")[:20]
+        from . import update
+        meta["commit"] = update.installed()["commit"][:12]
     except Exception:  # noqa: BLE001
         pass
 
@@ -909,6 +911,9 @@ def sanitize_meta(m) -> dict:
                  ("policy_tier", 20), ("brain", 20)):
         if m.get(k) is not None:
             out[k] = _short(m.get(k), n)
+    commit = str(m.get("commit") or "").lower()[:12]
+    if len(commit) >= 7 and all(c in "0123456789abcdef" for c in commit):
+        out["commit"] = commit
     score = _coerce_float(m.get("score"))
     if score is not None:
         out["score"] = max(0.0, min(score, 100.0))

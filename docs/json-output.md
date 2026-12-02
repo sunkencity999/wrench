@@ -65,7 +65,9 @@ stdout** — no banners, no spinners, no color codes — so it pipes straight in
 | `wrench jobs log --json` | `wrench.jobs.log.v1` | `runs[]` — name, ts, duration_s, status, summary | 0 |
 | `wrench heartbeat --json` | `wrench.heartbeat.v1` | `ts`, `ran[]` (as `jobs run`), `skipped` (why this beat did nothing, else `""`), `proposals[]` | 0 |
 | `wrench heartbeat --status --json` | `wrench.heartbeat.status.v1` | `last_tick`, `age_s`, `alive` (`null` if it has never run), `ticks`, `last_ran[]`, `jobs{active,paused,proposed}`, `next{name, at}` | **1 when not alive** |
-| `wrench version --json` | `wrench.version.v1` | envelope only | 0 |
+| `wrench version --json` | `wrench.version.v1` | `commit` (the git commit this copy was built from, `""` if unknown), `method` (`pipx` \| `venv` \| `pip` \| `source`) | 0 |
+| `wrench update --check --json` | `wrench.update.v1` | `ok`, `update_available` (`null` when it cannot be told), `current`, `latest`, `behind`, `changes[]` (newest first), `method`, `repo`, `checked_ts`, `error`, `skipped` (why nothing was fetched, e.g. offline mode), `settings{check,auto,reload}` | 0, or 1 when the check failed |
+| `wrench update --yes --json` | `wrench.update.v1` | `ok`, `changed`, `message`, `before{}`, `after{version,commit}`, `behind`, `changes[]` | 0 ok, 1 failed |
 | `wrench prune --json [--dry-run]` | `wrench.prune.v1` | `enabled`, `dry_run`, `tables{}` — rows removed (or, dry-run, to remove) per table, `est_bytes{}` — payload estimate per table, `db_bytes_before`, `db_bytes_after`, `reclaimable_bytes`, `bytes_reclaimed`, `vacuumed` | 0 |
 
 The same data shapes are served to AI assistants over MCP: `wrench mcp` is a

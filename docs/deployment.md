@@ -272,9 +272,19 @@ Schemas and every metric: [json-output.md](json-output.md).
 ## Upgrading
 
 ```bash
-pipx upgrade wrench-agent      # or: pipx install --force git+https://github.com/sunkencity999/wrench
+wrench update                  # what changed, then install it (--yes for scripts)
 wrench doctor
 ```
+
+On a copy that predates `wrench update`:
+`pipx install --force git+https://github.com/sunkencity999/wrench`.
+
+- **No restart needed.** A running hub or dashboard notices the new install
+  and re-executes itself within a couple of minutes (Linux, macOS).
+- **A fleet:** run `wrench update --yes` on each machine from your
+  configuration tool, or `wrench update --auto on` once and let each machine
+  keep itself current. The hub's console shows the commit every node runs and
+  marks the ones that are behind.
 
 - The database migrates itself in place on first run.
 - **From 3.0 or 2.x: re-run `wrench install-service` once.** The old timer ran

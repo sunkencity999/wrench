@@ -396,7 +396,14 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
                 scores = [n["meta"].get("score") for n in states
                           if n["meta"].get("score") is not None and not n["silent"]]
                 summ["avg_score"] = round(sum(scores) / len(scores), 1) if scores else None
-                return self._json({"host": host_label, "summary": summ, "nodes": states})
+                latest = ""
+                try:                       # only what a check already learned: no call here
+                    from . import update
+                    latest = str((update.cached(store) or {}).get("latest") or "")[:12]
+                except Exception:  # noqa: BLE001
+                    pass
+                return self._json({"host": host_label, "summary": summ, "nodes": states,
+                                   "latest_commit": latest})
             if path == "/api/fleet/node":
                 node_id = (query.get("id") or [""])[0]
                 node = next((n for n in states if n["node_id"] == node_id), None)
@@ -855,6 +862,10 @@ def serve(db_path, port: int = 8787, host_label: str = "localhost",
     if fleet_hub and cfg is not None:
         from . import fleet
         fleet.start_sweeper(cfg, db_path)
+
+    if cfg is not None:                    # pick up `wrench update` without a restart
+        from . import update
+        update.start_reload_watcher(cfg)
 
     httpd = _QuietServer(
         (bind, port), make_handler(db_path, host_label, cfg=cfg, auth=auth, fleet_hub=fleet_hub,

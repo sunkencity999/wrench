@@ -55,9 +55,13 @@
 
 <script nonce="__NONCE__">__BASE_JS__</script>
 <script nonce="__NONCE__">
-let nodes = [], me = {}, openId = null, wanted = new URLSearchParams(location.search).get('node'), filter = { state: null, os: null, q: '' }, sort = { key: 'state', dir: 1 };
+let nodes = [], latest = '', me = {}, openId = null, wanted = new URLSearchParams(location.search).get('node'), filter = { state: null, os: null, q: '' }, sort = { key: 'state', dir: 1 };
 const RANK = { silent: 0, red: 1, yellow: 2, green: 3 };
 const maxDisk = (n) => Math.max(0, ...Object.values((n.gauges || {}).disk_pct || {}).map(Number).filter(Number.isFinite));
+// version + the commit it was built from; flagged when the hub knows of a newer one
+const behind = (n) => !!(latest && n.meta.commit && !latest.startsWith(n.meta.commit.slice(0, 7)));
+const ver = (n) => `v${esc(n.wrench_version || '?')}${n.meta.commit ? ' · ' + esc(n.meta.commit.slice(0, 7)) : ''}`
+  + (behind(n) ? ' <span class="tag" title="a newer wrench is available: run wrench update on this machine">update available</span>' : '');
 const sortVal = (n, k) => k === 'state' ? RANK[n.color] : k === 'score' ? (n.meta.score ?? -1)
   : k === 'os' ? (n.meta.os_label || '') : k === 'disk' ? maxDisk(n) : k === 'mem' ? ((n.gauges || {}).mem_pct ?? -1) : n[k];
 const worst = (n) => (n.findings || []).find((f) => ['critical', 'error', 'warning'].includes(String(f.severity).toLowerCase()));
@@ -66,7 +70,7 @@ function matches(n) {
   if (filter.state && n.color !== filter.state) return false;
   if (filter.os && n.meta.os !== filter.os) return false;
   if (!filter.q) return true;
-  const hay = [n.node_id, n.hostname, n.meta.os_label, n.meta.arch, n.summary, n.wrench_version,
+  const hay = [n.node_id, n.hostname, n.meta.os_label, n.meta.arch, n.summary, n.wrench_version, n.meta.commit, behind(n) ? 'update available' : '',
     ...(n.meta.tags || []), ...(n.findings || []).map((f) => f.text)].join(' ').toLowerCase();
   return filter.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
@@ -99,7 +103,7 @@ function render(d) {
       <td class="c-node"><b>${esc(n.node_id)}</b>${n.local ? ' <span class="tag">this machine</span>' : ''}${n.hostname && n.hostname !== n.node_id ? `<div class="dim" style="font-size:12px">${esc(n.hostname)}</div>` : ''}
         ${(n.meta.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</td>
       <td class="r num c-health">${pctOf(n.meta.score) == null ? '<span class="dim">—</span>' : `<b>${Math.round(pctOf(n.meta.score))}</b> <span class="dim">${esc(n.meta.grade || '')}</span>`}</td>
-      <td class="c-sys">${esc(n.meta.os_label || '—')}<div class="dim" style="font-size:12px">${esc(n.meta.arch || '')} · v${esc(n.wrench_version || '?')}</div></td>
+      <td class="c-sys">${esc(n.meta.os_label || '—')}<div class="dim" style="font-size:12px">${esc(n.meta.arch || '')} · ${ver(n)}</div></td>
       <td class="c-disk" data-label="Disk">${bar(Object.keys((n.gauges || {}).disk_pct || {}).length ? maxDisk(n) : null)}</td>
       <td class="c-mem" data-label="Memory">${bar((n.gauges || {}).mem_pct)}</td>
       <td class="c-find" style="max-width:340px">${n.silent ? `<span class="dim">no report for ${dur(n.age_s)} — expected every ${dur(n.effective_cadence_s)}</span>`
@@ -118,7 +122,7 @@ function render(d) {
 async function refresh() {
   try {
     const [d, o] = await Promise.all([api('/api/fleet/nodes'), api('/api/overview')]);
-    nodes = d.nodes.map((n) => ({ ...n, meta: n.meta || {} })); me = o;
+    nodes = d.nodes.map((n) => ({ ...n, meta: n.meta || {} })); latest = d.latest_commit || ''; me = o;
     $('host').textContent = d.host; $('updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     $('role').hidden = $('signout').hidden = !o.auth_required; $('role').textContent = o.role;
     $('live').classList.remove('stale');
@@ -146,7 +150,7 @@ async function openNode(id) {
       <dt>Hostname</dt><dd>${esc(n.hostname || '—')}</dd>
       <dt>System</dt><dd>${esc(m.os_label || '—')} ${esc(m.arch || '')}</dd>
       <dt>Uptime</dt><dd>${dur(m.uptime_s)}</dd>
-      <dt>wrench</dt><dd>v${esc(n.wrench_version || '?')} · tier ${esc(m.policy_tier || '?')} · brain ${esc(m.brain || 'none')}</dd>
+      <dt>wrench</dt><dd>${ver(n)} · tier ${esc(m.policy_tier || '?')} · brain ${esc(m.brain || 'none')}</dd>
       <dt>Reports</dt><dd class="num">${n.report_count} · every ${dur(n.effective_cadence_s)}</dd>
       <dt>First seen</dt><dd>${new Date(n.first_seen * 1000).toLocaleString()}</dd>
       <dt>Last report</dt><dd>${new Date(n.last_seen * 1000).toLocaleString()}</dd>

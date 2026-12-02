@@ -16,7 +16,7 @@ wrench works with no configuration at all. Everything here is optional.
 [provider](#provider--the-brain) · [policy](#policy--the-leash) · [general](#general) ·
 [notify](#notify) · [web](#web--the-dashboard) · [fleet](#fleet) ·
 [maintenance](#maintenance--change-windows) · [approvals](#approvals) ·
-[security](#security) · [webintel](#webintel) · [fixxer](#fixxer) ·
+[security](#security) · [update](#update) · [webintel](#webintel) · [fixxer](#fixxer) ·
 [blueprint](#blueprint) · [memory](#memory) · [heartbeat](#heartbeat) ·
 [environment variables](#environment-variables) ·
 [files wrench writes](#files-wrench-writes)
@@ -292,6 +292,18 @@ cve_ttl_hours       = 24
 cve_max_packages    = 3000
 # world_writable_paths = ["/etc", "/usr/local/bin"]
 ```
+
+## `[update]`
+
+```toml
+[update]
+check  = true    # the heartbeat looks for a newer wrench once a day and tells you
+auto   = false   # true: it also installs it (inside [maintenance] windows, if any)
+reload = true    # a running hub or dashboard restarts itself after an update
+```
+
+`wrench update` installs on demand; `wrench update --auto on|off` sets `auto`.
+The check is one call to the GitHub API, refused when `offline = true`.
 
 ## `[webintel]`
 

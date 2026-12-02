@@ -276,6 +276,15 @@ enable = true
 cadence_hours = 24
 # distro_watchlist = ["openssl", "openssh", "sudo"]  # override the curated default
 
+[update]
+# `wrench update` installs the latest wrench from where this copy came from.
+# The heartbeat looks for a newer version once a day and tells you. With
+# auto = true it also installs it — inside the [maintenance] window when one
+# is set. Nothing is fetched in offline mode. (`wrench update --auto on|off`)
+# check  = true
+# auto   = false
+# reload = true    # a running hub/dashboard restarts itself after an update
+
 [maintenance]
 # Allowed change windows for EXECUTING state-changes (fixxer apply,
 # blueprint --execute, certs renew --execute). Empty/missing = no windows =

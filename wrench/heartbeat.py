@@ -886,6 +886,13 @@ def tick(cfg, store, now: float | None = None, on_job=None, store_factory=None) 
             out["proposals"] = reflect(cfg, store, now)
         except Exception:  # noqa: BLE001 — reflection is a nicety
             pass
+        try:                                   # once a day: is there a newer wrench?
+            from . import update
+            upd = update.scheduled(cfg, store, now)
+            if upd is not None:
+                out["update"] = update.summary_line(upd)
+        except Exception:  # noqa: BLE001 — never the beat's problem
+            pass
         prev = store.cache_get(PULSE_KEY, 9e18) or {}
         store.cache_put(PULSE_KEY, {
             "last_tick": time.time(), "ticks": int(prev.get("ticks", 0)) + 1,
