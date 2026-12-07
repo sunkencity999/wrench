@@ -154,6 +154,35 @@ CREATE TABLE IF NOT EXISTS fleet_keys (
     last_used REAL
 );
 
+-- hub telemetry (wrench/telemetry.py): an append-only event feed for SIEMs,
+-- the item set each node last reported (to tell new from already-known), and
+-- the API keys that may read the feed
+CREATE TABLE IF NOT EXISTS fleet_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    node_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT 'info',
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fleet_events_ts ON fleet_events (ts);
+
+CREATE TABLE IF NOT EXISTS fleet_detail (
+    node_id TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    items TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_id TEXT PRIMARY KEY,
+    label TEXT,
+    secret_hash TEXT NOT NULL,
+    created REAL NOT NULL,
+    last_used REAL,
+    revoked REAL
+);
+
 -- what wrench has been told, has noticed, and has learned (wrench/memory.py)
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

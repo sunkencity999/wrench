@@ -250,6 +250,8 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
                 if not auth.required or auth.role_for_request(self.headers):
                     return self._redirect("/")
                 return self._page("login", HOST=host_label)
+            if path == "/api/v1" or path.startswith("/api/v1/"):
+                return self._telemetry_api(path, query)
             is_page = path in ("/", "/fleet")
             try:
                 role = self._gate(api=not is_page)
@@ -324,6 +326,15 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
                     "jobs": [j for j in heartbeat.list_jobs(store) if j["status"] != "done"],
                     "runs": heartbeat.job_runs(store, limit=25),
                     "actions": {k: v[1] for k, v in heartbeat.ACTIONS.items()}})
+            if path == "/api/telemetry":
+                if role != "admin":
+                    return self._json({"error": "this needs the admin role"}, 403)
+                from . import telemetry
+                return self._json({
+                    "events_path": telemetry.EVENTS_PATH, "nodes_path": telemetry.NODES_PATH,
+                    "keys": telemetry.list_keys(store), "stats": telemetry.stats(store),
+                    "retention_days": telemetry.settings_from(cfg).retention_days,
+                    "forward": telemetry.forward_status(telemetry.fresh_raw(cfg), store)})
             if path.startswith("/api/fleet/"):
                 return self._fleet_get(path, query, store)
             return self._json({"error": "not found"}, 404)
@@ -447,6 +458,8 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
                     return self._chat()
                 if path == "/api/fleet/forget":
                     return self._fleet_forget()
+                if path == "/api/telemetry/keys":
+                    return self._telemetry_keys()
                 if path == "/api/policy":
                     return self._policy_post()
                 if path == "/api/memory":
@@ -647,13 +660,109 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
             node_id = str(payload.get("node_id", ""))[:120]
             store = Store(db_path)
             try:
+                was = store.get_fleet_node(node_id)
                 gone = store.delete_fleet_node(node_id)
+                if gone:
+                    from . import telemetry
+                    telemetry.on_forget(store, was, node_id)
             finally:
                 store.close()
             if not gone:
                 return self._json({"error": "unknown node"}, 404)
             self._audit("fleet.forget", {"node_id": node_id, "client": self._client()})
             return self._json({"ok": True})
+
+        def _telemetry_keys(self):
+            """Create or revoke an API key for the telemetry feed (admin only)."""
+            if self._gate("admin") is None:
+                return None
+            payload = self._json_body()
+            if payload is None:
+                return None
+            from . import telemetry
+            action = str(payload.get("action", ""))
+            store = Store(db_path)
+            try:
+                if action == "create":
+                    live = [k for k in telemetry.list_keys(store) if not k["revoked"]]
+                    if len(live) >= 50:
+                        return self._json({"error": "50 keys already — revoke one first"}, 409)
+                    key = telemetry.create_key(store, str(payload.get("label", "")))
+                    self._audit("telemetry.key.create", {"key_id": key["key_id"],
+                                                         "label": key["label"],
+                                                         "client": self._client()})
+                    return self._json({"ok": True, **key})     # the token is shown this once
+                if action == "revoke":
+                    key_id = str(payload.get("key_id", ""))[:16]
+                    if not telemetry.revoke_key(store, key_id):
+                        return self._json({"error": "no such active key"}, 404)
+                    self._audit("telemetry.key.revoke", {"key_id": key_id,
+                                                         "client": self._client()})
+                    return self._json({"ok": True})
+            finally:
+                store.close()
+            return self._json({"error": "action must be create or revoke"}, 400)
+
+        def _telemetry_api(self, path: str, query: dict):
+            """The SIEM-facing API: an API key (or a signed-in session), never a
+            page. Wrong keys are rate limited like wrong passwords."""
+            from . import telemetry
+            if not auth.host_allowed(self.headers.get("Host", "")):
+                return self._json({"error": "unrecognized Host header"}, 421)
+            client = "api:" + self._client()
+            if limiter.blocked(client):
+                return self._json({"error": "too many rejected requests"}, 429,
+                                  extra=[("Retry-After", "60")])
+            store = Store(db_path)
+            try:
+                token = telemetry.token_from_headers(self.headers)
+                ok = bool(token.startswith(telemetry.KEY_PREFIX)
+                          and telemetry.check_key(store, token))
+                if not ok:
+                    try:
+                        ok = auth.role_for_request(self.headers) is not None \
+                            and not token.startswith(telemetry.KEY_PREFIX)
+                    except Exception:  # noqa: BLE001
+                        ok = False
+                if not ok:
+                    limiter.fail(client)
+                    return self._json({"error": "a valid API key is required: "
+                                                "Authorization: Bearer wrk_…"}, 401,
+                                      extra=[("WWW-Authenticate", 'Bearer realm="wrench"')])
+                if not hub_on(store):
+                    return self._json({"error": "this machine is not a fleet hub"}, 503)
+                first = lambda k, d="": (query.get(k) or [d])[0]  # noqa: E731
+                if path == telemetry.API_ROOT:
+                    return self._json(telemetry.api_index())
+                if path == telemetry.NODES_PATH:
+                    return self._json({"schema": telemetry.SCHEMA_ID, "hub": host_label,
+                                       "nodes": telemetry.node_inventory(store, cfg)})
+                if path != telemetry.EVENTS_PATH:
+                    return self._json({"error": "not found"}, 404)
+                since = first("since", "0")
+                try:
+                    since = telemetry.stats(store)["last_id"] if since == "latest" else int(since)
+                    limit = int(first("limit", str(telemetry.DEFAULT_PAGE)))
+                except ValueError:
+                    return self._json({"error": "since and limit must be whole numbers"}, 400)
+                events, cursor, more = telemetry.read_events(
+                    store, since, limit, node=first("node")[:120],
+                    types=[t for t in first("type").split(",") if t][:12],
+                    category=first("category")[:24], min_severity=first("min_severity")[:12])
+                for e in events:
+                    e["hub"] = host_label
+                extra = [("X-Wrench-Cursor", str(cursor)), ("X-Wrench-More", "1" if more else "0"),
+                         ("Cache-Control", "no-store")]
+                if first("format", "ndjson") == "json":
+                    return self._json({"schema": telemetry.SCHEMA_ID, "events": events,
+                                       "cursor": cursor, "more": more}, extra=extra)
+                body = "".join(json.dumps(e, separators=(",", ":"), ensure_ascii=False) + "\n"
+                               for e in events).encode()
+                return self._send(200, body, "application/x-ndjson", extra=extra)
+            except Exception as e:  # noqa: BLE001 — never leak a traceback to a client
+                return self._json({"error": f"internal error ({e.__class__.__name__})"}, 500)
+            finally:
+                store.close()
 
         def _fleet_connect(self):
             """`wrench fleet connect`: a machine presents the hub's admin
@@ -726,7 +835,7 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
                 if report is None:
                     return self._json({"error": "malformed report"}, 400)
                 try:
-                    row = fleet.ingest(store, st, report, res)
+                    row = fleet.ingest(store, st, report, res, cfg=cfg)
                 except fleet.IngestRejected as e:
                     return self._json({"error": e.message}, e.code)
                 fleet.audit_registration(cfg, store, row)
@@ -860,8 +969,9 @@ def serve(db_path, port: int = 8787, host_label: str = "localhost",
         threading.Thread(target=sampler, name="wrench-sampler", daemon=True).start()
 
     if fleet_hub and cfg is not None:
-        from . import fleet
+        from . import fleet, telemetry
         fleet.start_sweeper(cfg, db_path)
+        telemetry.start_forwarder(cfg, db_path)     # push to Splunk / CrowdStrike, prune the feed
 
     if cfg is not None:                    # pick up `wrench update` without a restart
         from . import update
@@ -876,4 +986,11 @@ def serve(db_path, port: int = 8787, host_label: str = "localhost",
             httpd.socket, server_side=True, do_handshake_on_connect=False)
     httpd.auth = auth                      # type: ignore[attr-defined]
     httpd.scheme = "https" if use_tls else "http"   # type: ignore[attr-defined]
+    if fleet_hub and cfg is not None:
+        from . import telemetry
+        _s = Store(db_path)
+        try:
+            telemetry.note_listening(_s, httpd.scheme, bind, httpd.server_address[1])
+        finally:
+            _s.close()
     return httpd

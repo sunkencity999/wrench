@@ -43,7 +43,7 @@
 - **Learn** — [memory](#wrench-remember--wrench-memory--it-learns-how-you-run-this-machine) · [jobs & heartbeat](#wrench-jobs--wrench-heartbeat--work-it-does-without-being-asked)
 - **Alerts** — [reach the admin anywhere: email, Telegram, Slack…](#wrench-notify--reach-the-admin-anywhere)
 - **Models** — [connect a frontier model](#wrench-model--connect-a-frontier-model)
-- **Scale** — [tutorial: many machines, one dashboard](#tutorial-many-machines-one-dashboard) · [fleet](#wrench-fleet--many-nodes-one-view) · [JSON, metrics, SIEM](#wire-it-into-your-stack----json-metrics-syslogsiem) · [MCP for AI assistants](#mcp-server--wrench-mcp-read-only-tools-for-ai-assistants) · [offline mode](#offline--air-gap-mode--a-first-class-zero-egress-guarantee)
+- **Scale** — [tutorial: many machines, one dashboard](#tutorial-many-machines-one-dashboard) · [fleet](#wrench-fleet--many-nodes-one-view) · [JSON, metrics, SIEM](#wire-it-into-your-stack----json-metrics-syslogsiem) · [telemetry for Splunk & CrowdStrike](#wrench-telemetry--one-event-feed-for-splunk-crowdstrike-or-any-siem) · [MCP for AI assistants](#mcp-server--wrench-mcp-read-only-tools-for-ai-assistants) · [offline mode](#offline--air-gap-mode--a-first-class-zero-egress-guarantee)
 - **Understand it** — [How a patrol works](#how-a-patrol-works) · [The brain is swappable](#the-brain-is-swappable) · [Policy tiers](#policy-tiers--the-leash) · [Architecture](#architecture) · [Philosophy](#philosophy) · [FAQ](#faq)
 
 | guide | read it when |
@@ -1661,6 +1661,66 @@ already run — Grafana, Splunk, ELK, plain cron and `jq` — it plugs in:
 
 Schemas, metric families, and alert ideas: [docs/json-output.md](docs/json-output.md).
 
+
+### `wrench telemetry` — one event feed for Splunk, CrowdStrike or any SIEM
+
+The hub already knows what every machine reports. `wrench telemetry` turns
+that into a stream of events the security team's tools can take in, so infra
+and security look at the same facts.
+
+```console
+$ wrench telemetry key create splunk
+╭──────────── 🔑 API key 5f1c09ab — splunk ────────────╮
+│ wrk_5f1c09ab_…                                       │
+│ Shown once: only a hash is kept. It can read the     │
+│ event feed and the machine inventory, nothing else.  │
+╰──────────────────────────────────────────────────────╯
+events API: https://hub.example:8788/api/v1/events
+
+$ curl -H 'Authorization: Bearer wrk_5f1c09ab_…' \
+       'https://hub.example:8788/api/v1/events?since=0&limit=2'
+{"id":41,"schema":"wrench.event.v1","time":"2026-12-02T20:04:21.770Z","type":"finding.opened",
+ "severity":"warning","category":"security","message":"NEW listener tcp/8081 (python3)",
+ "node":{"id":"web-02","hostname":"web-02.corp.example","os":"linux","tags":["prod","web"]},…}
+{"id":42,…,"type":"node.silent","severity":"critical","message":"fleet: node db-01 is SILENT — …"}
+```
+
+- **Pull.** `GET /api/v1/events` returns one JSON event per line. Each has an
+  `id`; pass the last one back as `since` and you get only what is new
+  (`X-Wrench-Cursor` carries it too). Filters: `node`, `type` (`finding.*`),
+  `category`, `min_severity`; `format=json` for a single object.
+  `GET /api/v1/nodes` is the current inventory with every open item.
+- **Push.** The hub forwards the same events as they happen:
+  ```console
+  $ wrench telemetry forward add splunk -f splunk -u https://splunk.example:8088
+  $ wrench telemetry forward add falcon -f crowdstrike \
+        -u https://<id>.ingest.<region>.crowdstrike.com/services/collector
+  ```
+  `splunk` speaks the HTTP Event Collector; `crowdstrike` speaks the HEC
+  connector of Falcon Next-Gen SIEM / LogScale; `ndjson` posts plain JSON
+  lines anywhere. A test event must be accepted before anything is saved.
+  Delivery is at-least-once: a destination that is down gets everything when
+  it is back. A running hub picks a new destination up within 15 seconds.
+- **API keys.** The hub's admin creates them — `wrench telemetry key create`,
+  or **Telemetry API** in the fleet console, which also shows the address to
+  hand out. A key reads the feed and nothing else: it cannot sign in to the
+  dashboard or change anything. `wrench telemetry key revoke` stops one at once.
+- **What is in it.** Every machine sends the hub the full list of what wrench
+  holds for it (`[telemetry] detail`, on by default): security findings,
+  listening ports, local accounts, scheduled jobs, certificates, backup jobs,
+  known vulnerabilities, end-of-life software, failed hardening checks,
+  forecast incidents, drift and wrench's own audit records. The hub records
+  the *difference* between reports — `finding.opened`, `finding.changed`,
+  `finding.cleared`, `change.observed`, `audit.recorded` — plus `node.*`
+  events for registration, status, version, silence and recovery, and a
+  `node.report` heartbeat with the gauges and the health score. A machine's
+  first report is its inventory; those events carry `"initial": true`.
+- **What it is not.** It is not endpoint detection: no process telemetry, no
+  detection rules. It gives a security team infra context — exposure, drift,
+  patch and backup state — next to their own detections.
+
+`wrench telemetry status` shows the address, how many events are held (30 days
+by default), keys and destinations. Schema: [docs/json-output.md](docs/json-output.md#hub-telemetry--wrencheventv1).
 
 ### MCP server — `wrench mcp`, read-only tools for AI assistants
 

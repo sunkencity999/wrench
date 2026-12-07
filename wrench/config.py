@@ -276,6 +276,14 @@ enable = true
 cadence_hours = 24
 # distro_watchlist = ["openssl", "openssh", "sudo"]  # override the curated default
 
+[telemetry]
+# The fleet hub keeps an event feed for a SIEM: pull it from /api/v1/events
+# with an API key (`wrench telemetry key create`), or have the hub push it
+# (`wrench telemetry forward add` writes a [telemetry.forward.<name>] table).
+# detail = true          # node: send every item wrench holds, not just the summary
+# retention_days = 30    # hub: how long events are kept
+# reports = true         # hub: record a heartbeat event for every report
+
 [update]
 # `wrench update` installs the latest wrench from where this copy came from.
 # The heartbeat looks for a newer version once a day and tells you. With
@@ -504,6 +512,40 @@ def set_section_values(section: str, values: dict, path: Path | None = None) -> 
         _os.chmod(tmp, 0o600)
     _os.replace(tmp, path)
     return path
+
+
+def remove_section(section: str, path: Path | None = None) -> bool:
+    """Delete one ``[section]`` table (header, keys and the blank lines after
+    it) from config.toml. Returns False when it was not there."""
+    import os as _os
+    import re as _re
+    path = Path(path) if path is not None else CONFIG_PATH
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header = _re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")
+    start = next((i for i, ln in enumerate(lines)
+                  if (m := header.match(ln)) and m.group(1).strip() == section), None)
+    if start is None:
+        return False
+    end = next((i for i in range(start + 1, len(lines))
+                if _re.match(r"^\s*\[", lines[i]) and not _in_multiline(lines, start + 1, i)),
+               len(lines))
+    del lines[start:end]
+    text = "\n".join(lines) + "\n"
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"could not remove [{section}] from {path} without breaking it "
+                         f"({e}) — edit the file by hand") from None
+    tmp = path.with_suffix(".toml.tmp")
+    fd = _os.open(tmp, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
+    with _os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    if _os.name == "posix":
+        _os.chmod(tmp, 0o600)
+    _os.replace(tmp, path)
+    return True
 
 
 def _open_brackets(text: str) -> int:

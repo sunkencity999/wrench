@@ -47,13 +47,37 @@ def test_website_and_readme_link_to_the_demo():
     assert "https://sunkencity999.github.io/wrench/demo/" in head
 
 
+def test_seed_refuses_a_directory_it_was_not_given(tmp_path, monkeypatch):
+    """The seed once landed in a real data directory because wrench.config had
+    been imported first. It must stop instead."""
+    import demo_seed
+
+    from wrench import config
+    elsewhere = tmp_path / "someones-real-data"
+    monkeypatch.setattr(config, "DATA_DIR", elsewhere)
+    monkeypatch.setattr(sys, "argv", ["demo_seed.py", str(tmp_path / "asked-for"), "--no-serve"])
+    for var in ("WRENCH_DATA_DIR", "WRENCH_CONFIG_DIR"):
+        monkeypatch.setenv(var, "restored-after-the-test")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    with pytest.raises(SystemExit, match="refusing to seed"):
+        demo_seed.main()
+    assert not (elsewhere / "wrench.db").exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the demo is built on Linux or macOS")
 def test_build_writes_a_working_fictional_demo(tmp_path, monkeypatch):
-    for var in ("WRENCH_DATA_DIR", "WRENCH_CONFIG_DIR"):   # demo_seed sets these: restore after
-        monkeypatch.setenv(var, str(tmp_path / "unused"))
+    # wrench.config is long imported by now, with this machine's real directories.
+    # The build must not write there: point them somewhere it would be noticed.
+    from wrench import config
+    trap = tmp_path / "must-stay-empty"
+    monkeypatch.setattr(config, "DATA_DIR", trap / "data")
+    monkeypatch.setattr(config, "CONFIG_DIR", trap / "config")
+    monkeypatch.setattr(config, "CONFIG_PATH", trap / "config" / "config.toml")
     monkeypatch.setattr(sys, "path", list(sys.path))
     out = tmp_path / "demo"
     info = build_demo.build(out)
+    assert not trap.exists(), "the demo build wrote outside its own temporary directory"
+    assert config.DATA_DIR == trap / "data"                # and put the paths back
     assert info["sources"] == build_demo.source_hash()
     data = _data(out)
     nodes = data["api"]["/api/fleet/nodes"]

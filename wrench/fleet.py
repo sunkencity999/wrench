@@ -92,7 +92,8 @@ KEY_HEADER = "X-Wrench-Key"
 TS_HEADER = "X-Wrench-Timestamp"
 TOKEN_PREFIX = "wfl_"
 DEFAULT_MAX_SKEW_S = 300         # accepted clock difference node↔hub (0 = don't check)
-MAX_REPORT_BYTES = 64 * 1024     # a compact report is ~2 KB; anything bigger is not one
+MAX_REPORT_BYTES = 512 * 1024    # a summary is ~2 KB; one with full telemetry detail is bounded
+                                 # by the node at 384 KB (telemetry.NODE_DETAIL_BYTES)
 SWEEP_INTERVAL_S = 30            # hub dead-man sweep cadence
 
 
@@ -328,7 +329,7 @@ def local_state(cfg, store, settings: FleetSettings, now: float | None = None,
     ``name`` / ``os_label`` are what the server shows for this machine in its
     own header, so the row and the header agree."""
     now = now if now is not None else time.time()
-    rep = build_report(cfg, store, settings, now=now)
+    rep = build_report(cfg, store, settings, now=now, detail=False)
     if name and rep["node_id"] == (platform.node() or "node"):
         rep["node_id"] = rep["hostname"] = name       # no node_id of its own configured
     if os_label:
@@ -494,7 +495,7 @@ def worst_of(*severities: str) -> str:
 # ---------------- node-side report builder (reuses CACHED scans) ----------------
 
 def build_report(cfg, store, settings: FleetSettings | None = None,
-                 now: float | None = None) -> dict:
+                 now: float | None = None, detail: bool = True) -> dict:
     """Assemble a compact node snapshot from already-cached scan results.
 
     Deliberately reuses the newest os sample + the last security/forecast/backup
@@ -643,6 +644,12 @@ def build_report(cfg, store, settings: FleetSettings | None = None,
         "gauges": gauges,
         "meta": meta,
     }
+    if detail:                    # every item wrench holds, for the hub's event feed
+        try:
+            from . import telemetry
+            telemetry.attach_detail(cfg, store, report, now=now)
+        except Exception:  # noqa: BLE001
+            pass
     return report
 
 
@@ -757,7 +764,7 @@ def _bounded_json(value, max_bytes: int, fallback):
 
 
 def ingest(store, settings: FleetSettings, report: dict, token: str | AuthResult,
-           now: float | None = None) -> dict:
+           now: float | None = None, cfg=None) -> dict:
     """Authenticated report → upsert node + append history + prune. Returns row.
 
     Caller MUST have already authenticated the request (``authenticate``).
@@ -779,14 +786,14 @@ def ingest(store, settings: FleetSettings, report: dict, token: str | AuthResult
     # check-then-write must be one transaction: two first reports racing each
     # other could otherwise both pass the binding / single-node checks
     with store.immediate():
-        return _ingest_locked(store, settings, report, auth, node_id, report_ts, now)
+        return _ingest_locked(store, settings, report, auth, node_id, report_ts, now, cfg)
 
 
 MAX_NODES_PER_KEY = 5000
 
 
 def _ingest_locked(store, settings: FleetSettings, report: dict, auth: AuthResult,
-                   node_id: str, report_ts: float, now: float) -> dict:
+                   node_id: str, report_ts: float, now: float, cfg=None) -> dict:
     existing = store.get_fleet_node(node_id)
     if existing:
         bound = existing.get("token_hash") or ""
@@ -850,6 +857,11 @@ def _ingest_locked(store, settings: FleetSettings, report: dict, auth: AuthResul
         store.prune_fleet_reports(node_id, settings.report_retention)
     except Exception:  # noqa: BLE001
         pass
+    # the telemetry feed: what this report changed, in the same transaction
+    from . import telemetry
+    telemetry.on_report(store, cfg, {**row, "report_ts": report_ts},
+                        telemetry.sanitize_detail(report.get("detail")),
+                        registered=not existing, now=now)
     return row
 
 
@@ -1218,6 +1230,11 @@ def _record_silent_transition(cfg, store, state: dict, silent: bool,
                                     "hostname": state.get("hostname")})
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import telemetry
+        telemetry.on_silent(store, state, silent, msg)
+    except Exception:  # noqa: BLE001
+        pass
     if notify:
         try:
             from . import notifications
@@ -1232,6 +1249,8 @@ def hub_patrol_hook(cfg, store) -> list[dict]:
         st = settings_from(cfg)
         if not hub_active(store, st):
             return []
+        from . import telemetry
+        telemetry.on_local_patrol(cfg, store)       # the hub's own machine feeds the SIEM too
         return check_silent_nodes(cfg, store, st)
     except Exception:  # noqa: BLE001
         return []

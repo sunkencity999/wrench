@@ -88,6 +88,15 @@ def main() -> None:
     from wrench.store import Store
 
     cfg = load_config(provider_override="ollama", model_override="qwen2.5:14b")
+    # wrench reads WRENCH_DATA_DIR once, when wrench.config is first imported. If
+    # something imported it before this script set the variable, the seed would
+    # land in the REAL data directory of whoever is running it. Never do that.
+    from wrench import config as _config
+    if Path(_config.DATA_DIR).resolve() != (root / "data").resolve():
+        raise SystemExit(
+            f"demo_seed: refusing to seed {_config.DATA_DIR}: it is not the directory asked for "
+            f"({root / 'data'}). wrench.config was imported before WRENCH_DATA_DIR was set; "
+            "run this script on its own, or use scripts/build_demo.py.")
     store = Store(cfg.db_path)
     if "--fresh" in sys.argv:
         # a brand-new install: one sample, nothing else — shows the welcome guide

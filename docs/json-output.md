@@ -371,6 +371,60 @@ join_command}` — the only time the token is ever available. `wrench fleet keys
 --json` returns `{keys: [{key_id, label, created, revoked, single_node,
 last_used, nodes: [...]}]}`; it never contains a token or signing key.
 
+## Hub telemetry → `wrench.event.v1`
+
+`GET /api/v1/events` on a hub (API key: `Authorization: Bearer wrk_…`)
+returns one event per line; `?format=json` returns
+`{"schema", "events", "cursor", "more"}`. The response headers
+`X-Wrench-Cursor` and `X-Wrench-More` carry the same cursor.
+
+```json
+{"id": 41, "schema": "wrench.event.v1", "time": "2026-12-02T20:04:21.770Z", "ts": 1796241861.77,
+ "type": "finding.opened", "severity": "warning", "severity_id": 1,
+ "category": "security", "key": "listeners:NEW listener tcp/8081 (python3)",
+ "message": "NEW listener tcp/8081 (python3)",
+ "node": {"id": "web-02", "hostname": "web-02.corp.example", "os": "linux",
+          "os_label": "Ubuntu 24.04.1 LTS", "arch": "x86_64", "tags": ["prod", "web"],
+          "wrench_version": "3.2.0", "commit": "4c1f9ab2d07e", "policy_tier": "suggest"},
+ "attrs": {"area": "listeners", "detail": "not in the accepted baseline", "port": 8081},
+ "observed_ts": 1796241861.2, "hub": "hub-01"}
+```
+
+| field | meaning |
+|---|---|
+| `id` | the cursor: strictly increasing on one hub |
+| `time`, `ts` | when the hub recorded it (ISO 8601 UTC, and epoch seconds) |
+| `observed_ts` | the timestamp of the report it came from |
+| `type` | see below |
+| `severity`, `severity_id` | `info` 0, `warning` 1, `error` 2, `critical` 3 |
+| `category`, `key` | what kind of item, and its identity on that machine |
+| `message` | the finding in wrench's words |
+| `node` | the machine; `local: true` for the hub's own |
+| `attrs` | details particular to the category; flat, small, optional |
+| `initial` | `true` on events from a machine's first report (its inventory) |
+
+| `type` | when |
+|---|---|
+| `finding.opened` / `finding.changed` / `finding.cleared` | an item appeared, changed severity, or went away |
+| `change.observed` | drift: a port, service, package, account or scheduled job changed |
+| `audit.recorded` | wrench did or was told something on that machine (its audit chain) |
+| `node.report` | every report: gauges, health score, pillars, open-item counts |
+| `node.status` / `node.version` | status or wrench version changed |
+| `node.registered` / `node.forgotten` | joined, or retired by an admin |
+| `node.silent` / `node.recovered` | missed its reports, or came back |
+
+Categories: `patrol`, `security`, `listener`, `account`, `scheduled_job`,
+`certificate`, `backup`, `vulnerability`, `end_of_life`, `compliance`,
+`forecast`, `update`, `drift`, `audit`.
+
+`GET /api/v1/nodes` returns `{"schema", "hub", "nodes": [{"node", "status",
+"last_seen", "summary", "score", "gauges", "items": […]}]}` — every machine
+and its open items. `GET /api/v1` describes the API.
+
+`wrench telemetry status --json` → `wrench.telemetry.status.v1`;
+`wrench telemetry key create --json` → `wrench.telemetry.key.v1` (the only
+place the key itself appears).
+
 ## Health metrics
 
 | metric | meaning |

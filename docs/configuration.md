@@ -293,6 +293,31 @@ cve_max_packages    = 3000
 # world_writable_paths = ["/etc", "/usr/local/bin"]
 ```
 
+## `[telemetry]`
+
+```toml
+[telemetry]
+detail         = true   # node: send every item wrench holds to the hub, not just the summary
+retention_days = 30     # hub: how long events are kept for /api/v1/events
+reports        = true   # hub: record a node.report heartbeat event for every report
+
+[telemetry.forward.splunk]          # written by `wrench telemetry forward add`
+format       = "splunk"             # splunk | crowdstrike | ndjson
+url          = "https://splunk.example:8088"   # a bare host gets the collector path
+token        = "…"                  # or token_env = "VAR", or token_file = "/path"
+index        = "infra"              # Splunk only; default is the token's index
+sourcetype   = "wrench:event"
+min_severity = "info"               # info | warning | error | critical
+reports      = true                 # false: leave out node.report heartbeats
+ca_file      = ""                   # trust this CA bundle for the collector
+verify_tls   = true
+enabled      = true
+```
+
+The config file is owner-only because a destination's token may live in it.
+API keys for pulling the feed are not configuration: they are created with
+`wrench telemetry key create` and only their hash is stored, in the database.
+
 ## `[update]`
 
 ```toml

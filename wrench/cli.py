@@ -64,7 +64,7 @@ _HELP_PANELS = {
     "fixxer": ARC_FIX, "blueprint": ARC_FIX, "approve": ARC_FIX, "approvals": ARC_FIX,
     "policy": ARC_FIX, "commands": ARC_FIX,
     "remember": ARC_LEARN, "memory": ARC_LEARN, "jobs": ARC_LEARN, "heartbeat": ARC_LEARN,
-    "fleet": ARC_SCALE, "web": ARC_SCALE, "password": ARC_SCALE, "metrics": ARC_SCALE,
+    "fleet": ARC_SCALE, "telemetry": ARC_SCALE, "web": ARC_SCALE, "password": ARC_SCALE, "metrics": ARC_SCALE,
     "mcp": ARC_SCALE, "prune": ARC_SETUP, "update": ARC_SETUP,
     "init": ARC_SETUP, "model": ARC_SETUP, "notify": ARC_SETUP, "doctor": ARC_SETUP, "install-service": ARC_SETUP, "version": ARC_SETUP,
 }
@@ -4481,7 +4481,11 @@ def fleet_forget(node_id: str = typer.Argument(..., help="node to retire from th
     """HUB: remove a decommissioned node and its history."""
     from . import audit as _amod
     cfg, store = _ctx()
+    was = store.get_fleet_node(node_id)
     ok = store.delete_fleet_node(node_id)
+    if ok:
+        from . import telemetry as _tmod
+        _tmod.on_forget(store, was, node_id)
     store.close()
     if not ok:
         console.print(f"[red]no node named {node_id}[/red]")
@@ -4860,6 +4864,284 @@ def fleet_status(json_out: bool = JSON_OPT):
 
 
 app.add_typer(fleet_app, name="fleet")
+
+
+# ---------------------------------------------------------------- telemetry
+telemetry_app = typer.Typer(
+    help="\U0001f527 hub telemetry \u2014 one event feed for Splunk, CrowdStrike or any "
+         "SIEM: API keys to pull it, destinations to push it.",
+    no_args_is_help=True,
+)
+telemetry_key_app = typer.Typer(help="API keys that may read the hub's event feed.",
+                                no_args_is_help=True)
+telemetry_forward_app = typer.Typer(help="Destinations the hub pushes events to.",
+                                    no_args_is_help=True)
+telemetry_app.add_typer(telemetry_key_app, name="key")
+telemetry_app.add_typer(telemetry_forward_app, name="forward")
+
+
+def _when(ts) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "never"
+
+
+@telemetry_app.command("status")
+def telemetry_status(json_out: bool = JSON_OPT):
+    """HUB: the API address, how many events are held, keys and destinations."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    base = tmod.hub_base_url(cfg, store)
+    data = {"events_url": base + tmod.EVENTS_PATH, "nodes_url": base + tmod.NODES_PATH,
+            "stats": tmod.stats(store), "retention_days": tmod.settings_from(cfg).retention_days,
+            "detail": tmod.settings_from(cfg).detail,
+            "keys": tmod.list_keys(store), "forward": tmod.forward_status(cfg, store)}
+    store.close()
+    if json_out:
+        jsonout.emit("telemetry.status", data)
+        return
+    st = data["stats"]
+    console.print(f"[bold]events API[/bold]  [bright_blue]{data['events_url']}[/bright_blue]")
+    console.print(f"[dim]inventory   {data['nodes_url']}[/dim]")
+    console.print(f"{st['count']} event(s) held, kept {data['retention_days']} days"
+                  + (f" · newest {_when(st['newest_ts'])}" if st["newest_ts"] else ""))
+    live = [k for k in data["keys"] if not k["revoked"]]
+    console.print(f"{len(live)} API key(s)" + ("" if live else
+                  " — create one: [bold]wrench telemetry key create splunk[/bold]"))
+    if not data["forward"]:
+        console.print("[dim]no push destinations — add one: wrench telemetry forward add[/dim]")
+    for f in data["forward"]:
+        state = (Text("off", style="dim") if not f["enabled"]
+                 else Text(f["problem"], style="red") if f["problem"]
+                 else Text(f["last_error"], style="red") if f["last_error"]
+                 else Text("delivering", style="green") if f["last_ok"]
+                 else Text("waiting for events", style="dim"))
+        console.print(Text.assemble(f"  → {f['name']} ({f['format']}) ", state,
+                                    f" · {f['sent']} sent · {f['behind']} waiting"))
+
+
+@telemetry_app.command("url")
+def telemetry_url():
+    """HUB: print the address of the events API, to hand to whoever needs it."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    url = tmod.hub_base_url(cfg, store) + tmod.EVENTS_PATH
+    store.close()
+    print(url)
+
+
+@telemetry_app.command("events")
+def telemetry_events(
+    since: int = typer.Option(0, "--since", help="only events after this id"),
+    limit: int = typer.Option(50, "--limit", "-n", help="how many (newest when --since is not given)"),
+    node: str = typer.Option("", "--node", help="one machine"),
+    etype: str = typer.Option("", "--type", help="e.g. finding.opened, or finding.*"),
+    min_severity: str = typer.Option("", "--min-severity", help="info | warning | error | critical"),
+):
+    """HUB: print events from the feed as JSON lines (what the API returns)."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    if not since:
+        since = max(0, tmod.stats(store)["last_id"] - limit) if not (node or etype or min_severity) else 0
+    events, _cur, _more = tmod.read_events(store, since, tmod.MAX_PAGE if (node or etype or min_severity)
+                                           else limit, node=node,
+                                           types=[t for t in etype.split(",") if t],
+                                           min_severity=min_severity)
+    store.close()
+    for e in events[-limit:]:
+        print(json.dumps(e, separators=(",", ":"), ensure_ascii=False))
+
+
+@telemetry_key_app.command("create")
+def telemetry_key_create(
+    label: str = typer.Argument("", help="who or what this key is for, e.g. splunk"),
+    json_out: bool = JSON_OPT,
+):
+    """HUB: create a read-only API key. It is shown once and never stored."""
+    from . import audit as _amod
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    key = tmod.create_key(store, label)
+    url = tmod.hub_base_url(cfg, store) + tmod.EVENTS_PATH
+    store.close()
+    _amod.log_event(cfg, "telemetry.key.create", {"key_id": key["key_id"], "label": key["label"]})
+    if json_out:
+        jsonout.emit("telemetry.key", {**key, "events_url": url})
+        return
+    console.print(Panel.fit(
+        f"[bold]{key['token']}[/bold]\n\n"
+        "[dim]Shown once: only a hash is kept. It can read the event feed and the machine\n"
+        "inventory, and nothing else: it cannot sign in to the dashboard or change anything.[/dim]",
+        title=f"\U0001f511 API key {key['key_id']}" + (f" — {key['label']}" if key["label"] else ""),
+        border_style="green"))
+    console.print(f"events API: [bright_blue]{url}[/bright_blue]")
+    console.print(f"[dim]try it:[/dim] curl -H 'Authorization: Bearer {key['token']}' '{url}?limit=5'")
+
+
+@telemetry_key_app.command("list")
+def telemetry_key_list(json_out: bool = JSON_OPT):
+    """HUB: list API keys — id, label, state, last use."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    rows = tmod.list_keys(store)
+    store.close()
+    if json_out:
+        jsonout.emit("telemetry.keys", {"keys": rows})
+        return
+    if not rows:
+        console.print("[dim]no API keys yet — create one with [bold]wrench telemetry key create[/bold][/dim]")
+        return
+    t = Table(title="\U0001f527 telemetry API keys", border_style="bright_blue")
+    for col in ("key id", "label", "state", "created", "last used"):
+        t.add_column(col)
+    for r in rows:
+        t.add_row(r["key_id"], r["label"], Text("revoked", style="red") if r["revoked"]
+                  else Text("active", style="green"), _when(r["created"]), _when(r["last_used"]))
+    console.print(t)
+
+
+@telemetry_key_app.command("revoke")
+def telemetry_key_revoke(key_id: str = typer.Argument(..., help="key id from `wrench telemetry key list`")):
+    """HUB: revoke an API key. It stops working at once."""
+    from . import audit as _amod
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    ok = tmod.revoke_key(store, key_id)
+    store.close()
+    if not ok:
+        console.print(f"[red]no active key with id {key_id}[/red]")
+        raise typer.Exit(1)
+    _amod.log_event(cfg, "telemetry.key.revoke", {"key_id": key_id})
+    console.print(f"[green]revoked[/green] {key_id}")
+
+
+@telemetry_forward_app.command("add")
+def telemetry_forward_add(
+    name: str = typer.Argument(..., help="a name for this destination, e.g. splunk"),
+    fmt: str = typer.Option(..., "--format", "-f", help="splunk | crowdstrike | ndjson"),
+    url: str = typer.Option(..., "--url", "-u", help="the collector address"),
+    token_stdin: bool = typer.Option(False, "--token-stdin", help="read the token from stdin"),
+    token_env: str = typer.Option("", "--token-env", help="read the token from this environment "
+                                  "variable each time, instead of storing it"),
+    index: str = typer.Option("", "--index", help="Splunk index (default: the token's)"),
+    sourcetype: str = typer.Option("wrench:event", "--sourcetype"),
+    min_severity: str = typer.Option("", "--min-severity", help="send only this severity and above"),
+    no_reports: bool = typer.Option(False, "--no-reports", help="leave out the per-report heartbeat events"),
+    ca_file: str = typer.Option("", "--ca-file", help="trust this CA bundle for the collector"),
+    insecure: bool = typer.Option(False, "--insecure", help="do not verify the collector's certificate"),
+    backfill: bool = typer.Option(False, "--backfill", help="send every event already held, not just new ones"),
+    no_test: bool = typer.Option(False, "--no-test", help="save without sending a test event"),
+):
+    """HUB: push events to Splunk HEC, CrowdStrike Next-Gen SIEM / LogScale, or any URL.
+
+    \b
+    wrench telemetry forward add splunk -f splunk -u https://splunk.example:8088
+    wrench telemetry forward add falcon -f crowdstrike \\
+        -u https://<id>.ingest.<region>.crowdstrike.com/services/collector
+    """
+    from . import audit as _amod
+    from . import telemetry as tmod
+    from .config import set_section_values
+    cfg, store = _ctx()
+    fmt = fmt.lower()
+    token = ""
+    if token_stdin:
+        token = sys.stdin.readline().strip()
+    elif not token_env and fmt != "ndjson":
+        token = typer.prompt(f"token for {name} (hidden)", hide_input=True).strip()
+    values: dict = {"format": fmt, "url": url, "enabled": True}
+    if token_env:
+        values["token_env"] = token_env
+    elif token:
+        values["token"] = token
+    for k, v in (("index", index), ("min_severity", min_severity.lower()), ("ca_file", ca_file)):
+        if v:
+            values[k] = v
+    if sourcetype != "wrench:event":
+        values["sourcetype"] = sourcetype
+    if no_reports:
+        values["reports"] = False
+    if insecure:
+        values["verify_tls"] = False
+    probe = tmod.forwarders_from({"telemetry": {"forward": {name: values}}})
+    if not probe:
+        console.print("[red]the name must be letters, digits, - or _ (up to 32)[/red]")
+        raise typer.Exit(1)
+    fw = probe[0]
+    if fw.problem():
+        console.print(f"[red]{fw.problem()}[/red]")
+        raise typer.Exit(1)
+    if not no_test:
+        ok, detail = tmod.send(cfg, fw, [tmod.test_event(name)])
+        if not ok:
+            console.print(f"[red]the test event was not accepted[/red] — {escape(detail)}")
+            console.print("[dim]nothing was saved; fix the address or token, or pass --no-test[/dim]")
+            store.close()
+            raise typer.Exit(1)
+        console.print(f"[green]\u2714 test event accepted[/green] [dim]({escape(detail)}) by {fw.endpoint}[/dim]")
+    set_section_values(f"telemetry.forward.{name}", values)
+    tmod.set_forward_cursor(store, name, 0 if backfill else tmod.stats(store)["last_id"])
+    store.close()
+    _amod.log_event(cfg, "telemetry.forward.add", {"name": name, "format": fmt, "url": fw.endpoint})
+    console.print(f"[green]saved[/green] {name} → {fw.endpoint} [dim]· a running hub starts "
+                  "sending within 15 seconds · check with wrench telemetry status[/dim]")
+
+
+@telemetry_forward_app.command("list")
+def telemetry_forward_list(json_out: bool = JSON_OPT):
+    """HUB: destinations and how each is doing."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    rows = tmod.forward_status(cfg, store)
+    store.close()
+    if json_out:
+        jsonout.emit("telemetry.forward", {"forward": rows})
+        return
+    if not rows:
+        console.print("[dim]no destinations yet — add one with [bold]wrench telemetry forward add[/bold][/dim]")
+        return
+    t = Table(title="\U0001f527 telemetry destinations", border_style="bright_blue")
+    for col in ("name", "format", "address", "sent", "waiting", "last delivery", "state"):
+        t.add_column(col)
+    for f in rows:
+        state = (Text("off", style="dim") if not f["enabled"] else
+                 Text(f["problem"] or f["last_error"], style="red") if (f["problem"] or f["last_error"])
+                 else Text("ok", style="green"))
+        t.add_row(f["name"], f["format"], f["url"], str(f["sent"]), str(f["behind"]),
+                  _when(f["last_ok"]), state)
+    console.print(t)
+
+
+@telemetry_forward_app.command("remove")
+def telemetry_forward_remove(name: str = typer.Argument(...)):
+    """HUB: stop pushing to a destination and forget its token."""
+    from . import audit as _amod
+    from .config import remove_section
+    cfg, store = _ctx()
+    store.close()
+    if not remove_section(f"telemetry.forward.{name}"):
+        console.print(f"[red]no destination named {name}[/red]")
+        raise typer.Exit(1)
+    _amod.log_event(cfg, "telemetry.forward.remove", {"name": name})
+    console.print(f"[green]removed[/green] {name}")
+
+
+@telemetry_forward_app.command("test")
+def telemetry_forward_test(name: str = typer.Argument(...)):
+    """HUB: send one test event to a destination now."""
+    from . import telemetry as tmod
+    cfg, store = _ctx()
+    store.close()
+    fw = next((f for f in tmod.forwarders_from(cfg) if f.name == name), None)
+    if fw is None:
+        console.print(f"[red]no destination named {name}[/red]")
+        raise typer.Exit(1)
+    ok, detail = tmod.send(cfg, fw, [tmod.test_event(name)])
+    console.print(("[green]\u2714 accepted[/green] " if ok else "[red]\u2716 refused[/red] ")
+                  + f"[dim]{escape(detail)} · {fw.endpoint}[/dim]")
+    if not ok:
+        raise typer.Exit(1)
+
+
+app.add_typer(telemetry_app, name="telemetry")
 
 
 # ---------------------------------------------------------------------------

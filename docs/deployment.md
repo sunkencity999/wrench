@@ -255,7 +255,8 @@ model    = "your-served-model"
 | you run | use |
 |---|---|
 | Prometheus / Grafana | `GET /metrics` on the dashboard or hub, or `wrench metrics serve`. Send a bearer token when access control is on. |
-| A SIEM | `[notify] syslog_address` (RFC 5424) or `http_jsonl_url` (Splunk HEC / ELK style). |
+| A SIEM, fleet-wide | The hub's event feed: pull `/api/v1/events` with an API key, or push to Splunk HEC / CrowdStrike. See below. |
+| A SIEM, one machine | `[notify] syslog_address` (RFC 5424) or `http_jsonl_url` (alerts only). |
 | Cron, CI, scripts | `--json` on every command, with meaningful exit codes. |
 | Chat | `[notify] webhook_url` (ntfy, Slack and Discord style). |
 
@@ -268,6 +269,67 @@ time() - wrench_patrol_last_ok_timestamp_seconds > 3600
 ```
 
 Schemas and every metric: [json-output.md](json-output.md).
+
+### Sending the fleet's events to Splunk or CrowdStrike
+
+Everything below runs on the hub. Nodes need nothing beyond being connected;
+they send full detail by default (`[telemetry] detail = false` on a node
+keeps it to the summary).
+
+**Splunk — push (HTTP Event Collector).** In Splunk, create an HEC token
+(Settings → Data inputs → HTTP Event Collector) and note its index. Then:
+
+```sh
+wrench telemetry forward add splunk -f splunk \
+    -u https://splunk.example:8088 --index infra
+# asks for the HEC token at a hidden prompt; --token-stdin or --token-env for scripts
+```
+
+Events arrive with `sourcetype=wrench:event`, `host` set to the machine, and
+the event JSON as the body. `dest`, `signature` and `vendor_product` are set
+for the common information model.
+
+**CrowdStrike Falcon Next-Gen SIEM / LogScale — push.** In Falcon, add an HEC
+data connector (Next-Gen SIEM → Data ingestion → Data connectors, the HEC /
+HTTP Event connector); it gives you an API URL and an API key. Then:
+
+```sh
+wrench telemetry forward add falcon -f crowdstrike \
+    -u https://<id>.ingest.<region>.crowdstrike.com/services/collector
+```
+
+Choose a JSON parser on the connector; wrench sends the HEC envelope with the
+event as JSON and `@timestamp` set.
+
+**Either one — pull.** Create a key and give the collector the address:
+
+```sh
+wrench telemetry key create "splunk pull"     # prints the key once, and the address
+wrench telemetry url                          # the address again, any time
+```
+
+The collector calls `GET /api/v1/events?since=<last id>` with
+`Authorization: Bearer <key>` on a schedule and stores the id of the last
+event it received. `since=latest` starts from now; `since=0` from the oldest
+event kept.
+
+**Options that matter**
+
+| option | effect |
+|---|---|
+| `--min-severity warning` | send only warnings and above to this destination |
+| `--no-reports` | leave out the `node.report` heartbeat (one per machine per patrol) |
+| `--backfill` | send every event already held, not only new ones |
+| `--ca-file`, `--insecure` | a collector with a private certificate |
+| `--token-env VAR` | read the token from the environment each time; nothing stored |
+
+`wrench telemetry status` and `wrench telemetry forward list` show what was
+sent, what is waiting and the last error. `wrench telemetry forward test
+<name>` sends one test event. A destination that fails is retried with a
+growing delay, up to ten minutes; its events wait for it.
+
+In offline mode a destination on a public address is refused; one on a
+private address works.
 
 ## Upgrading
 

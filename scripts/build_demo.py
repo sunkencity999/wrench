@@ -16,6 +16,7 @@ fails when the published demo is older than the dashboard it shows.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -84,6 +85,9 @@ def rewrite(html: str, page: str) -> str:
         html = _sub(html, "location.hostname) ? \"<this machine's address>\" : location.hostname",
                     "location.hostname) ? \"<this machine's address>\" : 'hub.example'", 1)
         html = _sub(html, "location.port && location.port !== '8788'", "false", 1)
+        # the Telemetry API drawer shows the hub's address: not the website's
+        html = _sub(html, "const apiBase = () => location.origin;",
+                    "const apiBase = () => 'https://hub.example:8788';", 1)
     if 'href="/' in html or re.search(r"location\.href = (?!__demoUrl)", html):
         raise SystemExit(f"build_demo: the {page} page still links to a server path")
     return html
@@ -103,12 +107,40 @@ def _no_leaks(out: Path) -> None:
                 raise SystemExit(f"build_demo: {f.name} mentions this machine ({n!r}); not publishing")
 
 
+@contextlib.contextmanager
+def _isolated(root: Path):
+    """Make wrench use ``root`` for its data and config while the demo is built.
+
+    wrench.config fixes its directories when it is first imported, so setting
+    the environment is not enough when something (a test run, say) imported it
+    earlier: the seed would be written into the real data directory. This sets
+    the module's own paths as well, and puts everything back afterwards."""
+    import os
+
+    from wrench import config
+    saved_env = {k: os.environ.get(k) for k in ("WRENCH_DATA_DIR", "WRENCH_CONFIG_DIR")}
+    saved = (config.DATA_DIR, config.CONFIG_DIR, config.CONFIG_PATH)
+    os.environ["WRENCH_DATA_DIR"] = str(root / "data")
+    os.environ["WRENCH_CONFIG_DIR"] = str(root / "config")
+    config.DATA_DIR, config.CONFIG_DIR = root / "data", root / "config"
+    config.CONFIG_PATH = config.CONFIG_DIR / "config.toml"
+    try:
+        yield
+    finally:
+        config.DATA_DIR, config.CONFIG_DIR, config.CONFIG_PATH = saved
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def build(out: Path) -> dict:
     sys.path.insert(0, str(ROOT))
     sys.path.insert(0, str(ROOT / "scripts"))
     import demo_seed
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, _isolated(Path(tmp).resolve()):
         argv, sys.argv = sys.argv, ["demo_seed.py", tmp, "--no-serve"]
         try:
             demo_seed.main()
@@ -157,6 +189,20 @@ def build(out: Path) -> dict:
                     n["meta"].update(os="linux", arch="x86_64", commit=demo_seed.HEAD_COMMIT)
                 else:
                     grab(f"/api/fleet/node?id={n['node_id']}")
+            # the Telemetry API drawer: one key, and two destinations for illustration
+            tel = grab("/api/telemetry")
+            tel["keys"] = [{"key_id": "5f1c09ab", "label": "security team (Splunk)",
+                            "created": time.time() - 9 * 86400, "last_used": time.time() - 40,
+                            "revoked": None}]
+            tel["forward"] = [
+                {"name": "splunk", "format": "splunk", "enabled": True, "problem": "",
+                 "url": "https://splunk.corp.example:8088/services/collector/event",
+                 "min_severity": "info", "sent": 18342, "last_ok": time.time() - 12,
+                 "last_error": "", "behind": 0},
+                {"name": "falcon", "format": "crowdstrike", "enabled": True, "problem": "",
+                 "url": "https://4f2a.ingest.us-1.crowdstrike.com/services/collector",
+                 "min_severity": "warning", "sent": 2107, "last_ok": time.time() - 12,
+                 "last_error": "", "behind": 0}]
             # the demo machine has a model, whatever is installed where this is built
             brain = overview.get("brain")
             if isinstance(brain, dict):

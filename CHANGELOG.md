@@ -17,6 +17,19 @@
   console and `wrench fleet status` show it, and the console marks a machine
   **update available** when the hub knows of a newer one. `wrench version`
   shows the commit too.
+- **`wrench telemetry` — one event feed for Splunk, CrowdStrike or any SIEM.**
+  The hub keeps an append-only stream of events built from what machines
+  report. **Pull:** `GET /api/v1/events?since=<cursor>` (JSON lines, resumable,
+  filterable) and `/api/v1/nodes`, with API keys the admin creates in the
+  fleet console or with `wrench telemetry key create`; the console shows the
+  address to hand out. **Push:** `wrench telemetry forward add` sends the same
+  events to Splunk HEC, CrowdStrike Falcon Next-Gen SIEM / LogScale, or any
+  URL as JSON lines — at-least-once, picked up by a running hub without a
+  restart. Nodes now send full detail (`[telemetry] detail`): security
+  findings, listeners, accounts, scheduled jobs, certificates, backups,
+  vulnerabilities, end-of-life software, failed hardening checks, forecast,
+  drift and audit records; the hub records what changed between reports.
+  A report with detail is larger: the hub now accepts up to 512 KB.
 - **A live demo on the website.** `scripts/build_demo.py` saves the real
   dashboard and fleet console as static files, with the fictional machine and
   fleet from `scripts/demo_seed.py`, so anyone can click through wrench in a
@@ -28,6 +41,11 @@
 
 ### Fixed
 
+- **The demo seed can no longer land in a real data directory.** Run inside
+  the test suite, `scripts/build_demo.py` seeded its fictional machine into
+  the data directory of whoever ran the tests, because wrench had already
+  fixed its paths. The build now points wrench at its own temporary
+  directory explicitly, and `scripts/demo_seed.py` refuses any other.
 - Patrols on chat templates that require the system message first (Qwen on
   vLLM) no longer fall back to deterministic mode.
 

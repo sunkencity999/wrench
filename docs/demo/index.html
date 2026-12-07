@@ -421,6 +421,12 @@ details.runs > summary { cursor: pointer; color: var(--text-3); font-size: 12.5p
 .catalog .packs tbody tr:hover { background: none; }
 .catalog .packs th { position: static; }
 
+/* telemetry API drawer: long addresses and keys wrap instead of widening the panel */
+#t-body { grid-template-columns: minmax(0, 1fr); }
+#t-body > * { min-width: 0; }
+#t-body code.cmd { white-space: normal; overflow-wrap: anywhere; }
+#t-body .item .head { row-gap: 2px; }
+
 /* ---- touch screens (keep last: these override sizes set above) ---- */
 /* fingers, not a mouse: controls big enough to hit, and text inputs at 16px so
    iOS does not zoom the page when one is focused */

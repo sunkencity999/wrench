@@ -12,6 +12,7 @@
   <nav class="nav" aria-label="sections"><a href="/">Overview</a><a class="on" href="/fleet">Fleet</a></nav>
   <span class="spacer"></span>
   <span class="dim" id="updated" style="font-size:12px"></span>
+  <button class="iconbtn" id="tapi-btn" hidden title="event feed for Splunk, CrowdStrike or any SIEM: address, API keys, destinations">Telemetry API</button>
   <a class="iconbtn" id="export" href="/api/fleet/export.csv" title="download the node list as CSV">Export CSV</a>
   <button class="iconbtn" id="theme-btn" title="toggle theme" aria-label="toggle theme">
     <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5v11a5.5 5.5 0 000-11z" fill="currentColor"/></svg></button>
@@ -51,6 +52,11 @@
   <header><h2 id="n-title">node</h2><span id="n-status"></span>
     <button class="iconbtn" data-close aria-label="close">✕</button></header>
   <div class="content" id="n-body"></div>
+</aside>
+
+<aside class="drawer" id="tapi" role="dialog" aria-label="telemetry API">
+  <header><h2>Telemetry API</h2><button class="iconbtn" data-close aria-label="close">✕</button></header>
+  <div class="content" id="t-body"></div>
 </aside>
 
 <script nonce="__NONCE__">__BASE_JS__</script>
@@ -125,6 +131,7 @@ async function refresh() {
     nodes = d.nodes.map((n) => ({ ...n, meta: n.meta || {} })); latest = d.latest_commit || ''; me = o;
     $('host').textContent = d.host; $('updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     $('role').hidden = $('signout').hidden = !o.auth_required; $('role').textContent = o.role;
+    $('tapi-btn').hidden = !(o.role === 'admin' && o.fleet_hub);
     $('live').classList.remove('stale');
     render(d);
     if (wanted) { const w = wanted; wanted = null; openNode(w); }
@@ -176,6 +183,53 @@ async function openNode(id) {
     try { await post('/api/fleet/forget', { node_id: id }); closeDrawers(); refresh(); } catch (e) { alert(e.message); }
   });
 }
+
+/* ---- telemetry API: the address to hand out, keys, push destinations ---- */
+let newKey = null;
+const apiBase = () => location.origin;
+const h3 = (t) => `<h2 style="font-size:13px;color:var(--text-2);margin-bottom:8px">${t}</h2>`;
+async function openTelemetry() {
+  openDrawer('tapi');
+  let d; try { d = await api('/api/telemetry'); } catch (e) { $('t-body').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const url = apiBase() + d.events_path, st = d.stats;
+  const live = d.keys.filter((k) => !k.revoked);
+  $('t-body').innerHTML = `
+    <div>${h3('Address')}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${cmd(url)}<button class="btn sm" data-copy="${esc(url)}">Copy</button></div>
+      <p class="dim" style="font-size:12.5px;margin-top:8px">Give this address and an API key to whoever takes the feed in. It returns one JSON event per line; the caller passes the <code>id</code> of the last event it has as <code>since</code> to get only what is new. Machine inventory is at ${cmd(apiBase() + d.nodes_path)}</p>
+      <p class="dim" style="font-size:12.5px;margin-top:6px">${st.count.toLocaleString()} event${st.count === 1 ? '' : 's'} held${st.newest_ts ? ', newest ' + ago(st.newest_ts) : ''} · kept ${d.retention_days} days</p></div>
+    ${newKey ? `<div class="item proposal" id="t-new"><div class="head"><b>New key${newKey.label ? ' — ' + esc(newKey.label) : ''}</b><span class="when">shown once</span></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px"><code class="cmd" style="overflow-wrap:anywhere" title="click to copy">${esc(newKey.token)}</code><button class="btn sm primary" data-copy="${esc(newKey.token)}">Copy key</button></div>
+      <div class="sub" style="margin-top:6px">Only a hash is stored: copy it now. Try it:</div>
+      <code class="cmd" style="overflow-wrap:anywhere;font-size:12px" title="click to copy">curl -H 'Authorization: Bearer ${esc(newKey.token)}' '${esc(url)}?limit=5'</code></div>` : ''}
+    <div>${h3('API keys')}
+      <form id="t-form" style="display:flex;gap:8px;margin-bottom:10px"><input class="input" id="t-label" maxlength="60" placeholder="Who is it for? e.g. splunk, security team" style="flex:1;min-width:0" aria-label="label for the new key"><button class="btn primary">Create key</button></form>
+      <div>${d.keys.map((k) => `<div class="item"><div class="head"><b>${esc(k.label || 'unnamed')}</b><span class="tag">${esc(k.key_id)}</span>${k.revoked ? '<span class="tag">revoked</span>' : ''}
+        <span class="when">${k.revoked ? 'revoked ' + ago(k.revoked) : k.last_used ? 'used ' + ago(k.last_used) : 'never used'}</span></div>
+        <div class="sub">created ${new Date(k.created * 1000).toLocaleDateString()}${k.revoked ? '' : ` · <button class="btn sm danger" data-revoke="${esc(k.key_id)}">Revoke</button>`}</div></div>`).join('') || '<div class="empty">No keys yet. A key can read this feed and nothing else: it cannot sign in here or change anything.</div>'}</div>
+      ${live.length ? '<p class="dim" style="font-size:12px;margin-top:8px">A key can read this feed and nothing else: it cannot sign in here or change anything.</p>' : ''}</div>
+    <div>${h3('Push destinations')}
+      ${d.forward.map((f) => `<div class="item"><div class="head">${badge(!f.enabled ? 'unknown' : (f.problem || f.last_error) ? 'critical' : 'ok', !f.enabled ? 'Off' : (f.problem || f.last_error) ? 'Failing' : f.last_ok ? 'Delivering' : 'Ready')}<b>${esc(f.name)}</b><span class="tag">${esc(f.format)}</span>
+        <span class="when">${f.last_ok ? 'delivered ' + ago(f.last_ok) : 'nothing sent yet'}</span></div>
+        <div class="sub" style="overflow-wrap:anywhere">${esc(f.url)} · ${f.sent.toLocaleString()} sent · ${f.behind.toLocaleString()} waiting</div>
+        ${(f.problem || f.last_error) ? `<div class="sub" style="color:var(--critical-ink);overflow-wrap:anywhere">${esc(f.problem || f.last_error)}</div>` : ''}</div>`).join('')
+        || '<div class="empty">None. The hub can also send every event to Splunk or CrowdStrike as it happens.</div>'}
+      <p class="dim" style="font-size:12.5px;margin-top:8px">Destinations hold a collector token, so they are added on the hub itself:</p>
+      <div style="display:grid;gap:6px;margin-top:6px">${cmd('wrench telemetry forward add splunk -f splunk -u https://<splunk>:8088')}${cmd('wrench telemetry forward add falcon -f crowdstrike -u https://<id>.ingest.<region>.crowdstrike.com/services/collector')}</div></div>`;
+}
+$('tapi-btn').addEventListener('click', () => { newKey = null; openTelemetry(); });
+$('t-body').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-copy]'); if (c) { copyText(c.dataset.copy); const was = c.textContent; c.textContent = 'Copied'; setTimeout(() => { c.textContent = was; }, 1400); return; }
+  const r = e.target.closest('[data-revoke]'); if (!r) return;
+  if (!confirm(`Revoke key ${r.dataset.revoke}? Whatever uses it stops getting events at once.`)) return;
+  try { await post('/api/telemetry/keys', { action: 'revoke', key_id: r.dataset.revoke }); } catch (x) { alert(x.message); }
+  openTelemetry();
+});
+$('t-body').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { newKey = await post('/api/telemetry/keys', { action: 'create', label: $('t-label').value.trim() }); } catch (x) { alert(x.message); return; }
+  openTelemetry();
+});
 
 wireChrome();
 $('machine').addEventListener('change', (e) => {
