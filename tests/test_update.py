@@ -6,6 +6,7 @@ HTTP and subprocess seams are replaced.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -274,6 +275,7 @@ def test_fleet_meta_carries_a_clean_commit():
 
 # ---------------- self-reload ----------------
 
+@pytest.mark.skipif(os.name != "posix", reason="a running server reloads itself only on POSIX")
 def test_reload_watcher_restarts_once_the_new_copy_runs(monkeypatch):
     import threading
     stamps = iter(["3.2.0+" + OLD] + ["3.2.1+" + NEW] * 50)

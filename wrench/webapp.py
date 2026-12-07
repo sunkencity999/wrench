@@ -49,6 +49,8 @@ from .store import Store
 WEB_DIR = Path(__file__).parent / "web"
 MAX_BODY = 16 * 1024
 MAX_CHAT_BODY = MAX_BODY          # kept for callers of the 2.x name
+MAX_DISCARD = 1024 * 1024         # most of a refused body the server will read and drop
+DISCARD_TIMEOUT_S = 5
 CHAT_HISTORY_MAX = 12
 _RANGES = {1, 6, 24, 168}
 
@@ -186,6 +188,21 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
         def _client(self) -> str:
             return self.client_address[0] if self.client_address else "?"
 
+        def _discard(self, length: int) -> None:
+            """Read and drop a refused body, within limits. Closing while the
+            client is still sending resets the connection, and the client sees
+            a network fault instead of the reply it was just sent."""
+            left = min(length, MAX_DISCARD)
+            try:
+                self.request.settimeout(DISCARD_TIMEOUT_S)
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            except OSError:
+                pass
+
         def _body(self, limit: int = MAX_BODY) -> bytes | None:
             """The request body, or None after replying 4xx (bad/oversize length)."""
             try:
@@ -195,6 +212,7 @@ def make_handler(db_path, host_label: str, cfg=None, auth: webauth.AuthConfig | 
             if length < 0 or length > limit:
                 self.close_connection = True      # don't read an unbounded body
                 self._json({"error": "request too large"}, 413)
+                self._discard(length)
                 return None
             data = self.rfile.read(length) if length else b""
             self._body_read = True

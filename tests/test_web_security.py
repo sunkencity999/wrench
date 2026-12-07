@@ -324,6 +324,25 @@ def test_fleet_forget_and_oversize_report(hub):
     assert code == 413
 
 
+def test_oversize_report_is_answered_not_cut_off(hub):
+    # A node is still sending when the hub decides the report is too large. It
+    # has to be able to finish and read the 413 — a connection that is reset
+    # looks like a network fault, and the node would send the same report again.
+    import socket
+    url, _ = hub
+    host, port = url.split("//")[1].split(":")
+    size = fleet.MAX_REPORT_BYTES + 1
+    with socket.create_connection((host, int(port)), timeout=10) as s:
+        s.sendall((f"POST {fleet.REPORT_PATH} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n").encode())
+        time.sleep(0.3)                      # the hub has made up its mind by now
+        s.sendall(b"x" * size)
+        reply = b""
+        while chunk := s.recv(65536):
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.1 413"), reply[:80]
+
+
 def test_legacy_v1_token_still_reports(tmp_path):
     httpd, url = _serve(tmp_path, raw={"fleet": {"authorized_tokens": ["old-shared-token"]}})
     try:

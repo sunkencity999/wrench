@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- **A report the hub refuses as too large now gets its answer.** The hub
+  replied 413 and closed while the machine was still sending, so the machine
+  saw a dropped connection instead of the refusal and sent the same report
+  again. The hub now reads and drops the rest of a refused request, up to
+  1 MB, before it closes.
 - **The demo seed can no longer land in a real data directory.** Run inside
   the test suite, `scripts/build_demo.py` seeded its fictional machine into
   the data directory of whoever ran the tests, because wrench had already

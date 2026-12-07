@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from typing import Any, Callable
+from typing import Callable
 
 from . import __version__
 
