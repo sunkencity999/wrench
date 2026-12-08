@@ -501,6 +501,31 @@ build step, zero CDN. Light and dark follow your OS.
 
 ![wrench dashboard](docs/assets/dashboard.png)
 
+**The machine.** Beside the score sits a small steam engine, drawn live in 3D,
+that *is* the score: one working part for each pillar. A healthy machine runs
+clean. As pillars slip, the matching part shows it — and you can tell which
+from across the room.
+
+![the machine: one working part for each posture pillar](docs/assets/machine.png)
+
+| Part | Pillar | As it gets worse |
+|---|---|---|
+| Piston, crank and governor | Patrol | slows, hitches, then stalls |
+| Glass reservoir | Capacity | fills toward the brim; teal, then amber, then red |
+| Gearbox panels | Security | loosen, hang by a corner, fall away from the gears |
+| Castings and their finish | Vulnerabilities | paint chips at the edges, rust spreads |
+| Bolts | Compliance | back out, then drop |
+| Flywheel and belt | Backups | the belt slips and flutters, then comes off |
+| Inspection tag | Certificates | tarnishes, then its wire snaps |
+| Pressure gauge | Forecast | the needle creeps into the red |
+
+A pillar that has not been measured is drawn as a blueprint outline, never as
+a healthy part. Hover a part to see its pillar, click it for the evidence, drag
+to turn it. It is arithmetic over the same numbers as the score ring — no model
+is asked what the machine looks like — and it is hand-written WebGL in one
+file: no library, no model files, no images. It pauses off-screen, holds still
+under reduced motion, backs off on a slow computer, and **Hide** puts it away.
+
 **Built to be used, not just looked at.**
 
 - **Every number opens.** Click a posture pillar and a panel shows what it

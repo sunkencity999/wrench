@@ -56,8 +56,18 @@
       <div id="health-spark"></div>
       <dl class="kv" id="health-facts" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--line-soft)"></dl>
     </section>
-    <section class="card" aria-labelledby="h-pillars">
-      <header><h2 id="h-pillars">Posture</h2><span class="meta">what the score is made of</span></header>
+    <section class="card machinecard" id="machine-card" hidden aria-labelledby="h-machine">
+      <header><h2 id="h-machine">The machine</h2>
+        <span class="meta"><span class="hint">every part is one pillar of the score · drag to turn it, click a part for the evidence</span>
+          <button class="iconbtn" id="machine-hide" title="hide the machine">Hide</button></span></header>
+      <div class="stage">
+        <div class="parts" id="machine-parts"></div>
+        <div class="view" id="machine-view"></div>
+      </div>
+    </section>
+    <section class="card posture" aria-labelledby="h-pillars">
+      <header><h2 id="h-pillars">Posture</h2><span class="meta">what the score is made of
+        <button class="linkbtn" id="machine-show" hidden>· show the machine</button></span></header>
       <div class="pillars" id="pillars"></div>
       <div class="subhead" id="issues-head">Next steps</div>
       <div class="issues" id="issues"></div>
@@ -176,6 +186,7 @@
 </aside>
 
 <script nonce="__NONCE__">__BASE_JS__</script>
+<script nonce="__NONCE__">__ENGINE_JS__</script>
 <script nonce="__NONCE__">
 let hours = 24, me = { role: 'viewer' }, seenNotif = new Set(), firstLoad = true;
 let wantNotif = null, shownNotif = false;
@@ -197,9 +208,37 @@ function animateScore(to) {
   requestAnimationFrame(step);
 }
 
+/* ---- the machine: the same posture numbers, drawn as an engine (engine.js) ---- */
+const PARTS = { patrol: 'Piston, crank & governor', capacity: 'Reservoir', security: 'Gearbox panels', vulnerabilities: 'Castings & finish',
+  compliance: 'Bolts', backups: 'Flywheel & belt', certificates: 'Inspection tag', forecast: 'Pressure gauge' };
+let machine = null, machineOff = false;
+try { machineOff = localStorage.getItem('wrench-machine') === 'hide'; } catch (e) { /* private mode */ }
+const hotPillar = (key) => {
+  document.querySelectorAll('[data-pillar].hot').forEach((el) => el.classList.remove('hot'));
+  if (key) document.querySelectorAll(`[data-pillar="${key}"]`).forEach((el) => el.classList.add('hot'));
+};
+function showMachine(on) {
+  if (on && !machine && window.WrenchEngine) {
+    $('machine-card').hidden = false;      // it needs a size before it can draw
+    machine = WrenchEngine.mount($('machine-view'), { onPick: openPillar, onHover: hotPillar, snap: true, onFail: () => showMachine(false) });
+    if (machine && me.posture) machine.set(me.posture, { host: me.host });
+  } else if (!on && machine) { machine.destroy(); machine = null; }
+  $('machine-card').hidden = !machine;
+  $('machine-show').hidden = !!machine || !machineOff;
+  $('machine-card').parentElement.classList.toggle('has-machine', !!machine);
+}
+function renderMachine(p, o) {
+  if (!machine) return;
+  machine.set(p, { host: o.host });
+  $('machine-parts').innerHTML = Object.keys(PARTS).map((k) => p.pillars.find((x) => x.key === k)).filter(Boolean).map((x) => `
+    <button class="part" data-pillar="${esc(x.key)}" aria-label="${esc(PARTS[x.key])}: ${esc(x.label)}, ${x.score == null ? 'not measured' : Math.round(x.score) + ' of 100'} — open details">
+      <span class="dot ${esc(x.state)}"></span><span class="what">${esc(PARTS[x.key])}<small>${esc(x.label)}</small></span>
+      <span class="val num">${x.score == null ? '—' : Math.round(x.score)}</span></button>`).join('');
+}
+
 function renderHealth(p, o) {
   const s = p.score;
-  animateScore(s);
+  animateScore(s); renderMachine(p, o);
   $('grade').textContent = p.grade;
   $('ring').setAttribute('aria-label', s == null ? 'health score: no data yet' : `health score ${Math.round(s)} of 100, grade ${p.grade}`);
   $('ring-val').style.stroke = `var(--${p.state === 'ok' ? 'good' : p.state === 'attention' ? 'warning' : p.state === 'critical' ? 'critical' : 'unknown'})`;
@@ -473,6 +512,16 @@ $('range').addEventListener('click', (e) => {
 });
 $('bell').addEventListener('click', () => openDrawer('notifs'));
 $('pillars').addEventListener('click', (e) => { const b = e.target.closest('[data-pillar]'); if (b) openPillar(b.dataset.pillar); });
+$('machine-parts').addEventListener('click', (e) => { const b = e.target.closest('[data-pillar]'); if (b) openPillar(b.dataset.pillar); });
+for (const id of ['pillars', 'machine-parts']) {
+  const lit = (e) => { const b = e.target.closest('[data-pillar]'); if (machine) machine.highlight(b ? b.dataset.pillar : null); };
+  $(id).addEventListener('pointerover', lit); $(id).addEventListener('focusin', lit);
+  $(id).addEventListener('pointerleave', () => machine && machine.highlight(null)); $(id).addEventListener('focusout', () => machine && machine.highlight(null));
+}
+const keepMachine = (off) => { machineOff = off; try { localStorage.setItem('wrench-machine', off ? 'hide' : 'show'); } catch (e) { /* private */ } showMachine(!off); if (!off && me.posture) renderMachine(me.posture, me); };
+$('machine-hide').addEventListener('click', () => keepMachine(true));
+$('machine-show').addEventListener('click', () => keepMachine(false));
+showMachine(!machineOff);
 $('welcome-hide').addEventListener('click', () => { try { localStorage.setItem('wrench-welcome', 'hide'); } catch (e) { /* private */ } $('welcome').hidden = true; });
 const jump = (id) => () => { const el = $(id).closest('.card'); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const COMMANDS = ['wrench patrol', 'wrench score', 'wrench status', 'wrench security', 'wrench comply', 'wrench backups',

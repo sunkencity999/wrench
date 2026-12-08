@@ -6,6 +6,9 @@ revocation / node-binding rejections)."""
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.error
@@ -14,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from wrench import fleet, webapp, webauth
+from wrench import fleet, posture, webapp, webauth
 from wrench.store import Store
 
 
@@ -113,6 +116,57 @@ def test_security_headers_on_every_response(open_server):
     nonce = h["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
     assert f'nonce="{nonce}"'.encode() in body       # the page's scripts carry it
     assert "unsafe-inline" not in h["Content-Security-Policy"].split("script-src")[1].split(";")[0]
+
+
+# ---------------- the machine on the overview (web/engine.js) ----------------
+
+ENGINE = Path(webapp.__file__).parent / "web" / "engine.js"
+
+
+def test_overview_carries_the_machine_and_the_fleet_page_does_not(open_server):
+    _, h, body = _req(open_server + "/")
+    nonce = h["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
+    assert b"__ENGINE_JS__" not in body and b"window.WrenchEngine = " in body
+    # every script on the page is one the server put there
+    assert body.count(b"<script") == body.count(f'<script nonce="{nonce}"'.encode()) == 3
+    assert b'id="machine-view"' in body
+    _, _, fleet_page = _req(open_server + "/fleet")
+    assert b"window.WrenchEngine" not in fleet_page and b"__ENGINE_JS__" not in fleet_page
+
+
+def test_the_machine_is_self_contained_and_safe_to_inline():
+    src = ENGINE.read_text(encoding="utf-8")
+    assert "</script" not in src.lower() and "__NONCE__" not in src and "__BASE" not in src
+    # built from code alone: nothing fetched, nothing loaded, nothing evaluated
+    for needle in ("fetch(", "XMLHttpRequest", "http://", "https://", "import(", "eval(", "new Function",
+                   "new Image", "innerHTML", "document.write"):
+        assert needle not in src, needle
+    # one part per pillar: the engine's keys are exactly the posture pillars
+    keys = re.search(r"const KEYS = \[([^\]]+)\]", src).group(1)
+    assert sorted(re.findall(r"'(\w+)'", keys)) == sorted(posture.WEIGHTS)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the engine's geometry")
+def test_the_machine_builds(tmp_path):
+    """Run the model builder outside a browser: every part is there and no vertex is NaN."""
+    probe = tmp_path / "probe.js"
+    probe.write_text(
+        "const fs = require('fs');\n"
+        "let src = fs.readFileSync(process.argv[2], 'utf8');\n"
+        "src = src.replace('window.WrenchEngine = { mount, KEYS };', 'globalThis.OUT = { buildMachine, KEYS };');\n"
+        "new Function(src)();\n"
+        "const { objs } = OUT.buildMachine(); let tris = 0, bad = 0; const pillars = new Set();\n"
+        "const seen = new Set();\n"
+        "for (const o of objs) { if (o.pillar) pillars.add(o.pillar); if (seen.has(o.geo)) continue; seen.add(o.geo);\n"
+        "  tris += o.geo.ni / 3; for (let i = 0; i < o.geo.nv * 8; i++) if (!Number.isFinite(o.geo.f[i])) bad++;\n"
+        "  for (let i = 0; i < o.geo.ni; i++) if (o.geo.ix[i] >= o.geo.nv) bad++; }\n"
+        "console.log(JSON.stringify({ tris, bad, pillars: [...pillars].sort(), keys: OUT.KEYS.slice().sort() }));\n",
+        encoding="utf-8")
+    out = subprocess.run(["node", str(probe), str(ENGINE)], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    d = json.loads(out.stdout)
+    assert d["bad"] == 0 and d["tris"] > 100_000
+    assert d["pillars"] == d["keys"] == sorted(posture.WEIGHTS)     # no pillar without a part
 
 
 # ---------------- token + session auth, roles ----------------

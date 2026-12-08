@@ -1,12 +1,12 @@
 node_id,hostname,state,status,health_score,grade,os,arch,wrench_version,max_disk_pct,mem_pct,last_seen_utc,report_count,tags,worst_finding
-app-prod-01,app-prod-01,yellow,attention,80.1,B,Ubuntu 24.04.1 LTS,x86_64,3.2.0,88.4,57.937436874714415,2026-12-02T20:11:22Z,,,/var is at 88% and growing ~0.7%/day — PostgreSQL WAL archive holds 41 GB under /var/lib/postgresql/wal_archive
-db-01,db-01.corp.example,red,critical,41.0,F,Ubuntu 24.04.1 LTS,x86_64,3.2.0,96.0,41.0,2026-12-02T20:11:21Z,4,prod db,disk /var/lib/postgresql is 96% full
-web-01,web-01.corp.example,green,ok,94.0,A,Debian GNU/Linux 12,x86_64,3.2.0,55.0,61.0,2026-12-02T20:11:21Z,4,prod web,
-web-02,web-02.corp.example,yellow,attention,72.0,C,Rocky Linux 9.4,x86_64,3.2.0,57.0,43.0,2026-12-02T20:11:21Z,4,prod web,certificate shop.example.com expires in 9d
-web-03,web-03.corp.example,green,ok,91.0,A,Ubuntu 24.04.1 LTS,x86_64,3.2.0,45.0,81.0,2026-12-02T20:11:21Z,4,prod web,
-build-win-03,build-win-03.corp.example,yellow,attention,68.0,D,Windows Server 2022 (20348),x86_64,3.2.0,77.0,34.0,2026-12-02T20:11:21Z,4,ci,compliance check failed — expected: SMBv1 server protocol is disabled
-design-mbp-14,design-mbp-14.corp.example,green,ok,86.0,B,macOS 15.1,arm64,3.2.0,23.0,42.0,2026-12-02T20:11:21Z,4,laptop,
-cache-01,cache-01.corp.example,green,ok,97.0,A,Debian GNU/Linux 12,x86_64,3.2.0,31.0,82.0,2026-12-02T20:11:21Z,4,prod,
-queue-02,queue-02.corp.example,yellow,attention,74.0,C,Rocky Linux 9.4,x86_64,3.2.0,32.0,64.0,2026-12-02T20:11:21Z,4,prod,backups: restic:queue-state is stale (2.4d)
-staging-01,staging-01.corp.example,green,ok,83.0,B,Ubuntu 24.04.1 LTS,x86_64,3.2.0,32.0,87.0,2026-12-02T20:11:21Z,4,staging,
-dc-edge-07,dc-edge-07.corp.example,silent,ok,88.0,B,Rocky Linux 9.4,x86_64,3.2.0,32.0,53.0,2026-12-02T19:59:41Z,4,edge,
+app-prod-01,app-prod-01,yellow,attention,80.1,B,Ubuntu 24.04.1 LTS,x86_64,3.2.0,88.4,58.75987517020451,2026-12-08T04:53:35Z,,,/var is at 88% and growing ~0.7%/day — PostgreSQL WAL archive holds 41 GB under /var/lib/postgresql/wal_archive
+db-01,db-01.corp.example,red,critical,41.0,F,Ubuntu 24.04.1 LTS,x86_64,3.2.0,96.0,41.0,2026-12-08T04:53:35Z,4,prod db,disk /var/lib/postgresql is 96% full
+web-01,web-01.corp.example,green,ok,94.0,A,Debian GNU/Linux 12,x86_64,3.2.0,55.0,61.0,2026-12-08T04:53:35Z,4,prod web,
+web-02,web-02.corp.example,yellow,attention,72.0,C,Rocky Linux 9.4,x86_64,3.2.0,57.0,43.0,2026-12-08T04:53:35Z,4,prod web,certificate shop.example.com expires in 9d
+web-03,web-03.corp.example,green,ok,91.0,A,Ubuntu 24.04.1 LTS,x86_64,3.2.0,45.0,81.0,2026-12-08T04:53:35Z,4,prod web,
+build-win-03,build-win-03.corp.example,yellow,attention,68.0,D,Windows Server 2022 (20348),x86_64,3.2.0,77.0,34.0,2026-12-08T04:53:35Z,4,ci,compliance check failed — expected: SMBv1 server protocol is disabled
+design-mbp-14,design-mbp-14.corp.example,green,ok,86.0,B,macOS 15.1,arm64,3.2.0,23.0,42.0,2026-12-08T04:53:35Z,4,laptop,
+cache-01,cache-01.corp.example,green,ok,97.0,A,Debian GNU/Linux 12,x86_64,3.2.0,31.0,82.0,2026-12-08T04:53:35Z,4,prod,
+queue-02,queue-02.corp.example,yellow,attention,74.0,C,Rocky Linux 9.4,x86_64,3.2.0,32.0,64.0,2026-12-08T04:53:35Z,4,prod,backups: restic:queue-state is stale (2.4d)
+staging-01,staging-01.corp.example,green,ok,83.0,B,Ubuntu 24.04.1 LTS,x86_64,3.2.0,32.0,87.0,2026-12-08T04:53:35Z,4,staging,
+dc-edge-07,dc-edge-07.corp.example,silent,ok,88.0,B,Rocky Linux 9.4,x86_64,3.2.0,32.0,53.0,2026-12-08T04:41:55Z,4,edge,

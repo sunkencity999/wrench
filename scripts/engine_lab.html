@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wrench — engine lab</title>
+<!-- A bench for the dashboard's machine (wrench/web/engine.js): open this file in a browser and
+     scrub every pillar from sound to wrecked. Nothing here talks to wrench or to a network.
+     URL: ?preset=worn|failing|wrecked|new|pristine &theme=light|dark &t=<seconds> &yaw= &pitch= &bare=1
+     &hi=<pillar> &hover=<x>,<y> -->
+<style>
+  :root { color-scheme: dark; --bg: #0e0f11; --surface: #17181b; --surface-2: #1e2024; --line: #2a2c31; --text: #f0efec; --text-2: #c3c2b7; --text-3: #8b8a82; --accent: #3987e5;
+    --shadow: 0 12px 40px rgba(0,0,0,.5); }
+  :root[data-theme="light"] { color-scheme: light; --bg: #f5f5f3; --surface: #fcfcfb; --surface-2: #f3f2ef; --line: #e2e1dc; --text: #0b0b0b; --text-2: #52514e; --text-3: #7c7b75; --accent: #2a78d6;
+    --shadow: 0 12px 40px rgba(30,30,25,.14); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 18px; display: grid; gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  #stage { height: min(62vh, 560px); color: var(--text); overflow: hidden; }
+  body.bare main { max-width: none; padding: 0; } body.bare #stage { height: 100vh; border: 0; border-radius: 0; } body.bare .panel { display: none; }
+  .panel { padding: 14px 16px; display: grid; gap: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 22px; }
+  label.p { display: grid; grid-template-columns: 118px 1fr 34px 20px; gap: 8px; align-items: center; }
+  label.p span.v { font-variant-numeric: tabular-nums; text-align: right; color: var(--text-2); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .dim { color: var(--text-3); font-size: 12.5px; }
+  #out { font-variant-numeric: tabular-nums; }
+</style></head>
+<body>
+<main>
+  <div class="card" id="stage"></div>
+  <div class="card panel">
+    <div class="row">
+      <b>Engine lab</b><span class="dim" id="out"></span><span style="flex:1"></span>
+      <button data-preset="pristine">Pristine</button><button data-preset="worn">Worn</button><button data-preset="failing">Failing</button>
+      <button data-preset="wrecked">Wrecked</button><button data-preset="new">New install</button><button id="theme">Light / dark</button>
+    </div>
+    <div class="grid" id="sliders"></div>
+    <div class="dim">Each slider is a pillar's score. Untick the box to mark it not measured: that part becomes a blueprint. Drag the machine to turn it; hover or click a part.</div>
+  </div>
+</main>
+<script src="../wrench/web/engine.js"></script>
+<script>
+const LABELS = { capacity: 'Capacity', security: 'Security', vulnerabilities: 'Vulnerabilities', compliance: 'Compliance', backups: 'Backups', certificates: 'Certificates', forecast: 'Forecast', patrol: 'Patrol' };
+const WEIGHTS = { capacity: 20, security: 20, vulnerabilities: 15, compliance: 15, backups: 12, certificates: 8, forecast: 5, patrol: 5 };
+const PRESETS = {
+  pristine: { capacity: 100, security: 100, vulnerabilities: 100, compliance: 100, backups: 100, certificates: 100, forecast: 100, patrol: 100 },
+  worn: { capacity: 82, security: 90, vulnerabilities: 85, compliance: 79, backups: 75, certificates: 88, forecast: 78, patrol: 70 },
+  failing: { capacity: 58, security: 62, vulnerabilities: 55, compliance: 60, backups: 50, certificates: 64, forecast: 45, patrol: 66 },
+  wrecked: { capacity: 12, security: 8, vulnerabilities: 10, compliance: 15, backups: 20, certificates: 10, forecast: 5, patrol: 30 },
+  new: { capacity: 96, security: null, vulnerabilities: null, compliance: null, backups: null, certificates: null, forecast: null, patrol: 100 },
+};
+const q = new URLSearchParams(location.search), state = {}, $ = (id) => document.getElementById(id);
+if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+if (q.get('bare')) document.body.classList.add('bare');
+const stateFor = (s) => (s == null ? 'unknown' : s >= 80 ? 'ok' : s >= 60 ? 'attention' : 'critical');
+function posture() {
+  const pillars = Object.keys(LABELS).map((k) => ({ key: k, label: LABELS[k], weight: WEIGHTS[k], score: state[k], state: stateFor(state[k]),
+    detail: state[k] == null ? 'not measured yet' : 'lab value ' + state[k] }));
+  const known = pillars.filter((p) => p.score != null), tw = known.reduce((a, p) => a + p.weight, 0);
+  let score = tw ? known.reduce((a, p) => a + p.score * p.weight, 0) / tw : null;
+  if (score != null && known.some((p) => p.state === 'critical')) score = Math.min(score, 69);
+  const provisional = score != null && tw / 100 < .5;
+  return { score, state: provisional ? 'unknown' : stateFor(score), provisional, pillars };
+}
+const eng = WrenchEngine.mount($('stage'), { onPick: (k) => { $('out').textContent = 'picked: ' + k; }, still: q.get('still') ? true : undefined });
+function push() {
+  const p = posture();
+  $('out').textContent = eng ? `score ${p.score == null ? '—' : p.score.toFixed(1)} · ${p.state}${p.provisional ? ' (provisional)' : ''} · ${Math.round(eng.triangles).toLocaleString()} triangles` : 'WebGL2 is not available here';
+  if (eng) eng.set(p, { host: 'app-prod-01' });
+}
+function load(name) {
+  Object.assign(state, PRESETS[name] || PRESETS.worn);
+  for (const k of Object.keys(LABELS)) {
+    const r = $('r-' + k), c = $('c-' + k); c.checked = state[k] != null; r.disabled = !c.checked; if (state[k] != null) r.value = state[k];
+    $('v-' + k).textContent = state[k] == null ? '—' : state[k];
+  }
+  push();
+}
+$('sliders').innerHTML = Object.keys(LABELS).map((k) => `<label class="p"><span>${LABELS[k]}</span><input type="range" min="0" max="100" id="r-${k}"><span class="v" id="v-${k}"></span><input type="checkbox" id="c-${k}" title="measured"></label>`).join('');
+for (const k of Object.keys(LABELS)) {
+  const upd = () => { state[k] = $('c-' + k).checked ? Number($('r-' + k).value) : null; $('r-' + k).disabled = state[k] == null; $('v-' + k).textContent = state[k] == null ? '—' : state[k]; push(); };
+  $('r-' + k).addEventListener('input', upd); $('c-' + k).addEventListener('change', upd);
+}
+document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => load(b.dataset.preset)));
+$('theme').addEventListener('click', () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'light' ? 'dark' : 'light'; });
+addEventListener('error', (e) => { $('out').textContent = 'error: ' + e.message; });
+load(q.get('preset') || 'worn');
+if (eng && q.get('t')) eng.advance(Number(q.get('t')));
+if (eng && (q.get('yaw') || q.get('pitch'))) eng.look(Number(q.get('yaw') || 0), Number(q.get('pitch') || 0));
+if (eng && q.get('hi')) eng.highlight(q.get('hi'));
+if (eng && q.get('hover')) {   // ?hover=x,y in fractions of the stage: what a pointer resting there would show
+  const [fx, fy] = q.get('hover').split(',').map(Number), r = eng.canvas.getBoundingClientRect();
+  const ev = () => eng.canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy, bubbles: true }));
+  ev(); setTimeout(ev, 300);
+}
+</script>
+</body></html>

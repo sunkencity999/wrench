@@ -133,6 +133,29 @@ button { font: inherit; color: inherit; }
 .ring text.of { font: 500 11px var(--sans); fill: var(--text-3); }
 .grade { font-size: 13px; color: var(--text-2); }
 .grade b { font-size: 22px; color: var(--text); font-weight: 650; margin-right: 6px; }
+/* ---- the machine ---- */
+.row.hero.has-machine > .posture { grid-column: 1 / -1; }
+.machinecard { overflow: hidden; padding-bottom: 0; }
+.machinecard header .meta { display: flex; align-items: center; gap: 10px; }
+.machinecard .stage { flex: 1; display: grid; grid-template-columns: 236px minmax(0, 1fr); margin: 0 -18px; min-height: 380px; }
+.machinecard .view { position: relative; min-height: 300px; color: var(--text); }
+.machinecard .parts { display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 0 14px 10px; z-index: 1; }
+.part { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 9px; width: 100%; text-align: left;
+  font: inherit; color: inherit; background: none; border: 0; border-radius: var(--radius-sm); padding: 5px 8px; cursor: pointer; }
+.part .what { font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+.part .what small { display: block; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.part .val { font: 650 13px var(--sans); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.part:hover, .part.hot { background: var(--surface-2); }
+.part:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+button.pillar.hot { border-color: var(--accent); }
+.linkbtn { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.linkbtn:hover { text-decoration: underline; }
+@media (max-width: 900px) {
+  .machinecard .stage { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .machinecard .parts { display: none; }
+  .machinecard .view { min-height: 300px; }
+  .machinecard .hint { display: none; }
+}
 .issues { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top: 12px; }
 .subhead { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase;
   letter-spacing: .06em; margin-top: 16px; }

@@ -59,10 +59,12 @@ def _load_pages() -> dict[str, str]:
     """Read the page templates once and inline the shared CSS/JS."""
     css = (WEB_DIR / "base.css").read_text(encoding="utf-8")
     js = (WEB_DIR / "base.js").read_text(encoding="utf-8")
+    engine = (WEB_DIR / "engine.js").read_text(encoding="utf-8")   # the machine on the overview
     pages = {}
     for name in ("dashboard", "fleet", "login"):
         html = (WEB_DIR / f"{name}.html").read_text(encoding="utf-8")
-        pages[name] = html.replace("__BASE_CSS__", css).replace("__BASE_JS__", js)
+        pages[name] = (html.replace("__BASE_CSS__", css).replace("__BASE_JS__", js)
+                       .replace("__ENGINE_JS__", engine))
     return pages
 
 

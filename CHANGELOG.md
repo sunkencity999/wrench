@@ -4,6 +4,27 @@
 
 ### New
 
+- **The machine — the health score as an engine you can read at a glance.** The
+  overview now carries a small steam engine, drawn live in 3D, with one working
+  part for each posture pillar: the piston, crank and governor are **patrol**
+  (they slow, hitch, then stall), the glass reservoir is **capacity** (it fills
+  toward the brim and turns from teal to amber to red), the gearbox panels are
+  **security** (they loosen, hang, and fall away from the gears), the castings'
+  finish is **vulnerabilities** (paint chips, rust spreads), the bolts are
+  **compliance** (they back out and drop), the flywheel and belt are **backups**
+  (the belt slips, then comes off), the inspection tag is **certificates** (it
+  tarnishes, then the wire snaps) and the pressure gauge is **forecast** (the
+  needle creeps into the red). A pillar that has not been measured is drawn as
+  a blueprint, never as a healthy part. Hover a part to see its pillar, click
+  it for the evidence, drag to turn the machine; the list beside it and the
+  posture cards light the matching part. It is arithmetic over the same numbers
+  as the score ring — no model is asked what the machine looks like — and it is
+  built from code alone: hand-written WebGL2 in one file, no library, no model
+  files, no images, no CDN. It pauses off-screen, holds still when your OS asks
+  for reduced motion, steps down and then stops animating on a computer that
+  cannot keep up, and disappears where WebGL2 is not available. **Hide** puts
+  it away for good. `scripts/engine_lab.html` is a bench for scrubbing every
+  pillar from sound to wrecked.
 - **`wrench update` — stay current.** Installs the latest wrench from where
   this copy came from (pipx, or pip in wrench's own environment), proves the
   new copy starts, and seals the change in the audit chain. `--check` only

@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "wrench" / "web"
 SHIM = ROOT / "scripts" / "demo_shim.js"
-SOURCES = [WEB / "base.css", WEB / "base.js", WEB / "dashboard.html", WEB / "fleet.html", SHIM,
+SOURCES = [WEB / "base.css", WEB / "base.js", WEB / "engine.js", WEB / "dashboard.html", WEB / "fleet.html", SHIM,
            ROOT / "scripts" / "demo_seed.py", Path(__file__).resolve()]
 
 BANNER = """<style>
