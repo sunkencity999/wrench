@@ -9,18 +9,29 @@ wrapper scripts), then climbs a verification ladder for each one:
     L3  can we restore from it?  (OPTIONAL, consent-gated --restore-test)
 
 Everything is read-only by default; L3 never runs unless explicitly requested
-and confirmed. A box with zero detected backup jobs gets a gentle warning —
+and confirmed.
+
+Backups usually run as root and wrench does not, and never asks to. A
+repository this user may not read is **locked**, not failed. L1 still holds if
+wrench can see the repository change on schedule, which needs only permission
+to *enter* the directory it sits in, not to read it; where even that is shut,
+the job carries a `hint` naming the directory and the one command that opens
+it. A job wrench could neither see run nor open is unverified, never fine. A box with zero detected backup jobs gets a gentle warning —
 that is itself a finding.
 """
 
 from __future__ import annotations
 
+import getpass
 import os
 import re
 import shlex
+import shutil
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 BACKUPS_KIND = "backups_report"      # snapshot kind for the last computed report
@@ -58,6 +69,7 @@ class BackupJob:
     integrity: str = "unknown"        # ok | locked | failed | unknown | skipped
     integrity_note: str = ""
     restore_test: str = "not-run"     # not-run | ok | failed | unsupported
+    hint: str = ""                    # what would let wrench verify a closed job
 
     def age_s(self, now: float | None = None) -> float | None:
         if self.last_run_ts is None:
@@ -68,7 +80,7 @@ class BackupJob:
         d = {k: getattr(self, k) for k in (
             "name", "tool", "command", "origin", "schedule", "cadence_s",
             "source", "dest", "last_run_ts", "last_run_evidence",
-            "freshness", "integrity", "integrity_note", "restore_test")}
+            "freshness", "integrity", "integrity_note", "restore_test", "hint")}
         d["age_s"] = self.age_s()
         return d
 
@@ -88,6 +100,118 @@ def _run(argv: list[str], timeout: int = 20, env: dict | None = None) -> tuple[i
         return -1, f"{argv[0]}: timed out after {timeout}s"
     except Exception as e:  # noqa: BLE001
         return -1, f"{argv[0]}: {e}"
+
+
+# ---- looking at paths --------------------------------------------------------
+#
+# Backups usually run as root and wrench usually does not, so a repository or a
+# wrapper script is often somewhere this user may not look. Path.exists() and
+# friends raise on that rather than answer; everything below answers instead.
+
+
+def _stat(path) -> os.stat_result | None:
+    """os.stat that returns None where the path is missing or closed to us."""
+    try:
+        return os.stat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _is_file(path) -> bool:
+    st = _stat(path)
+    return st is not None and stat.S_ISREG(st.st_mode)
+
+
+def _is_dir(path) -> bool:
+    st = _stat(path)
+    return st is not None and stat.S_ISDIR(st.st_mode)
+
+
+def _listing(path) -> list[Path]:
+    try:
+        return sorted(Path(path).iterdir())
+    except (OSError, ValueError):
+        return []
+
+
+def _text(path) -> str:
+    try:
+        return Path(path).read_text(errors="replace")
+    except (OSError, ValueError):
+        return ""
+
+
+def _is_remote(dest: str) -> bool:
+    return "@" in dest or bool(re.match(r"^[\w.-]+:", dest))
+
+
+def _closed(path: str, read: bool = False) -> bool:
+    """Is a local path shut to this user — as opposed to simply not there?
+
+    True when a directory on the way to it cannot be entered. With `read`, also
+    true when the path is visible but its contents are not.
+    """
+    try:
+        st = os.stat(path)
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+    if not read:
+        return False
+    need = os.R_OK | os.X_OK if stat.S_ISDIR(st.st_mode) else os.R_OK
+    try:
+        return not os.access(path, need)
+    except (OSError, ValueError):
+        return False
+
+
+_CLOSED_NOTE = "not readable by this user (permissions \u2014 check skipped)"
+
+
+def _blocker(path: str) -> str:
+    """The first directory on the way to `path` this user cannot enter, or ''."""
+    if not os.path.isabs(path):
+        return ""
+    for anc in reversed(Path(path).parents):          # from / downwards
+        if _stat(anc) is None:
+            return ""
+        try:
+            if not os.access(anc, os.X_OK):
+                return str(anc)
+        except (OSError, ValueError):
+            return ""
+    return ""
+
+
+def _whoami() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 — no passwd entry, no env: say "this user"
+        return ""
+
+
+def access_hint(job: "BackupJob") -> str:
+    """The smallest grant that lets this user see a closed backup keep running.
+
+    Entering a directory (x, without r) shows nothing of what is in the
+    backup: it only lets wrench read the repository's timestamps. Empty when
+    nothing is in the way, or the destination is not a local path.
+    """
+    dest = (job.dest or "").split("::")[0]
+    if not dest or _is_remote(dest):
+        return ""
+    shut = _blocker(dest)
+    if not shut and job.tool in _MARKERS and _is_dir(dest) \
+            and not os.access(dest, os.X_OK):
+        shut = dest                 # the repository itself: its markers are inside
+    if not shut:
+        return ""
+    who = _whoami()
+    grant = (f"sudo setfacl -m u:{who}:x {shlex.quote(shut)}"
+             if who and shutil.which("setfacl") else f"sudo chmod o+x {shlex.quote(shut)}")
+    return (f"{who or 'this user'} cannot enter {shut}. To let wrench see that this "
+            f"backup keeps running, without letting it read the backup: {grant}")
 
 
 # ---- detection --------------------------------------------------------------
@@ -128,13 +252,12 @@ def _follow_wrapper(cmd: str, max_bytes: int = 65536) -> tuple[str, str, str, di
         if tok.startswith("-") or "=" in tok[:20]:
             continue
         p = Path(tok)
-        if not (p.is_absolute() and p.is_file() and os.access(p, os.R_OK)):
+        if not (p.is_absolute() and _is_file(p) and os.access(p, os.R_OK)):
             continue
         if p.suffix in (".gz", ".tar", ".sqlite", ".db", ".png", ".jpg"):
             continue
-        try:
-            text = p.read_text(errors="replace")[:max_bytes]
-        except OSError:
+        text = _text(p)[:max_bytes]
+        if not text:
             continue
         env: dict[str, str] = {}
         for line in text.splitlines():
@@ -270,27 +393,20 @@ def _parse_src_dest(tool: str, cmd: str, env: dict | None = None) -> dict:
 def _detect_cron() -> list[BackupJob]:
     jobs: list[BackupJob] = []
     for f in _CRON_FILES:
-        p = Path(f)
-        if p.is_file() and os.access(p, os.R_OK):
-            jobs += _parse_cron_text(p.read_text(errors="replace"), f,
-                                     has_user_field=True)
+        if _is_file(f):
+            jobs += _parse_cron_text(_text(f), f, has_user_field=True)
     for d in _CRON_DIRS:
-        dp = Path(d)
-        if dp.is_dir():
-            for p in sorted(dp.iterdir()):
-                if p.is_file() and os.access(p, os.R_OK):
-                    jobs += _parse_cron_text(p.read_text(errors="replace"),
-                                             str(p), has_user_field=True)
+        for p in _listing(d):
+            if _is_file(p):
+                jobs += _parse_cron_text(_text(p), str(p), has_user_field=True)
     rc, out = _run(["crontab", "-l"], timeout=10)
     if rc == 0:
         jobs += _parse_cron_text(out, "crontab(user)", has_user_field=False)
     for d in _CRON_PERIODIC:
         dp = Path(d)
-        if not dp.is_dir():
-            continue
         cadence = _SPECIAL_CADENCE.get(dp.name.split(".")[-1], DEFAULT_CADENCE_S)
-        for p in sorted(dp.iterdir()):
-            if not (p.is_file() and os.access(p, os.R_OK)):
+        for p in _listing(dp):
+            if not (_is_file(p) and os.access(p, os.R_OK)):
                 continue
             tool, script, inner, wenv = _follow_wrapper(str(p))
             if tool:
@@ -508,27 +624,31 @@ def _systemd_failed(job: BackupJob) -> str | None:
     return None
 
 
+# Where a repository shows that it was written, for one we may enter but not
+# list. A borg (1.x) repository replaces index/hints files at its top level on
+# every commit, so its own mtime moves; a restic repository's top level never
+# changes after init, but snapshots/ does. Anything else: we cannot tell.
+_MARKERS = {"restic": ("snapshots", "index")}
+
+
 def _dest_mtime(job: BackupJob) -> float | None:
     dest = (job.dest or "").split("::")[0]
-    if not dest:
+    if not dest or _is_remote(dest):
         return None
-    if "@" in dest or re.match(r"^[\w.-]+:", dest):   # remote
+    st = _stat(dest)
+    if st is None:                  # not there, or somewhere we may not look
         return None
-    p = Path(dest)
-    if not p.exists():
-        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_mtime
     try:
-        if p.is_dir():
-            newest = p.stat().st_mtime
-            for child in list(p.iterdir())[:200]:
-                try:
-                    newest = max(newest, child.stat().st_mtime)
-                except OSError:
-                    continue
-            return newest
-        return p.stat().st_mtime
-    except OSError:
-        return None
+        children = list(islice(Path(dest).iterdir(), 200))
+    except (OSError, ValueError):   # visible, but we may not list it
+        seen = [c.st_mtime for c in (_stat(Path(dest) / name)
+                                     for name in _MARKERS.get(job.tool, ())) if c]
+        if seen:
+            return max(seen)
+        return st.st_mtime if job.tool == "borg" else None
+    return max([st.st_mtime] + [c.st_mtime for c in map(_stat, children) if c])
 
 
 def check_freshness(job: BackupJob, now: float | None = None) -> None:
@@ -545,7 +665,9 @@ def check_freshness(job: BackupJob, now: float | None = None) -> None:
             job.last_run_ts, job.last_run_evidence = ts, "dest-mtime"
     if job.last_run_ts is None:
         job.freshness = "unknown"
+        job.hint = access_hint(job)
         return
+    job.hint = ""
     age = now - job.last_run_ts
     job.freshness = "fresh" if age <= job.cadence_s * _STALE_FACTOR else "stale"
 
@@ -563,6 +685,11 @@ def check_integrity(job: BackupJob, timeout: int = 30) -> None:
             repo = (job.dest or "").split("::")[0]
             if not repo:
                 job.integrity, job.integrity_note = "unknown", "repo path not parsed"
+                return
+            if not _is_remote(repo) and _closed(repo, read=True):
+                # borg would call this "does not exist"; all we know is that
+                # we may not look, which is not a failed backup
+                job.integrity, job.integrity_note = "locked", f"repo {_CLOSED_NOTE}"
                 return
             rc, out = _run(["borg", "list", "--short", "--last", "1", repo],
                            timeout=timeout,
@@ -584,6 +711,9 @@ def check_integrity(job: BackupJob, timeout: int = 30) -> None:
             if not repo:
                 job.integrity, job.integrity_note = "unknown", "repo not parsed"
                 return
+            if not _is_remote(repo) and _closed(repo, read=True):
+                job.integrity, job.integrity_note = "locked", f"repo {_CLOSED_NOTE}"
+                return
             rc, out = _run(["restic", "-r", repo, "snapshots",
                             "--latest", "1", "--no-lock"], timeout=timeout)
             if rc == 0:
@@ -594,23 +724,26 @@ def check_integrity(job: BackupJob, timeout: int = 30) -> None:
             else:
                 job.integrity, job.integrity_note = "failed", out.strip()[:160]
         elif job.tool in ("pg_dump", "pg_dumpall", "mysqldump"):
-            p = Path(job.dest) if job.dest else None
-            if p and p.exists() and p.stat().st_size > 0:
+            st = _stat(job.dest) if job.dest else None
+            if st is not None and st.st_size > 0:
                 job.integrity = "ok"
-                job.integrity_note = f"dump present, {p.stat().st_size} bytes"
-            elif p and p.exists():
+                job.integrity_note = f"dump present, {st.st_size} bytes"
+            elif st is not None:
                 job.integrity, job.integrity_note = "failed", "dump file is EMPTY"
+            elif job.dest and _closed(job.dest):
+                job.integrity, job.integrity_note = "locked", f"dump {_CLOSED_NOTE}"
             else:
                 job.integrity, job.integrity_note = "unknown", "dump path not found/parsed"
         elif job.tool == "rsync":
-            if job.dest and ("@" in job.dest or "::" in job.dest
-                             or re.match(r"^[\w.-]+:", job.dest)):
+            if job.dest and ("::" in job.dest or _is_remote(job.dest)):
                 job.integrity, job.integrity_note = \
                     "skipped", "remote destination (read check skipped)"
                 return
-            p = Path(job.dest) if job.dest else None
-            if p and p.exists():
+            if job.dest and _stat(job.dest) is not None:
                 job.integrity, job.integrity_note = "ok", "destination present"
+            elif job.dest and _closed(job.dest):
+                job.integrity, job.integrity_note = \
+                    "locked", f"destination {_CLOSED_NOTE}"
             else:
                 job.integrity, job.integrity_note = "unknown", "destination not found/parsed"
         else:
@@ -622,8 +755,11 @@ def check_integrity(job: BackupJob, timeout: int = 30) -> None:
 def restore_test(job: BackupJob, timeout: int = 120) -> None:
     """L3 — consent-gated sample restore proof. Read-only variants only."""
     try:
+        repo = (job.dest or "").split("::")[0]
+        if job.tool in ("borg", "restic") and repo and not _is_remote(repo) \
+                and _closed(repo, read=True):
+            return          # we may not read it: no proof either way, so not-run
         if job.tool == "borg":
-            repo = (job.dest or "").split("::")[0]
             rc, out = _run(["borg", "list", "--short", "--last", "1", repo],
                            timeout=30)
             if rc != 0 or not out.strip():
@@ -652,8 +788,8 @@ def job_severity(job) -> str:
         return "critical"
     if job.freshness == "stale":
         return "warning"
-    if job.freshness == "unknown" and job.integrity == "unknown":
-        return "warning"
+    if job.freshness == "unknown" and job.integrity in ("unknown", "locked"):
+        return "warning"            # nothing about this backup could be checked
     if job.integrity == "locked":
         return "info"
     return "none"
@@ -770,8 +906,9 @@ def narration_lines(report: dict) -> list[str]:
         age = j.get("age_s")
         age_h = f"{age / 3600:.1f}h ago" if age is not None else "never seen"
         note = f" — {j['integrity_note']}" if j.get("integrity_note") else ""
+        hint = f" — not verified: {j['hint']}" if j.get("hint") else ""
         lines.append(f"{j['name']} ({j['tool']}, {j['origin']}): "
                      f"schedule={j['schedule'] or '?'}, last run {age_h} "
                      f"[{j['last_run_evidence'] or 'no evidence'}], "
-                     f"freshness={j['freshness']}, integrity={j['integrity']}{note}")
+                     f"freshness={j['freshness']}, integrity={j['integrity']}{note}{hint}")
     return lines

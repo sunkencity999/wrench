@@ -444,7 +444,8 @@ def evidence(cfg, store, key: str) -> dict | None:
                 items.append(_item("critical" if bad else "warning" if stale else "ok",
                                    f"{j.get('name')} — {j.get('freshness', 'unknown')}, "
                                    f"integrity {j.get('integrity', 'unknown')}",
-                                   j.get("integrity_note") or ""))
+                                   " \u2014 ".join(x for x in (j.get("integrity_note"),
+                                                             j.get("hint")) if x)))
         elif key == "certificates":
             for c in store.recent_certs():
                 if c.get("error") or c.get("days_left") is None:

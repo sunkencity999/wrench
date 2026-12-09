@@ -258,6 +258,176 @@ def test_integrity_borg_states(monkeypatch):
     assert j.integrity == "failed"      # zero archives
 
 
+# ---- backups this user may not look at ---------------------------------------
+#
+# Backups run as root; wrench does not, and never asks to. On Python 3.12
+# Path.exists() raises PermissionError for a path under a directory we cannot
+# enter, which took `wrench backups` down with a traceback. What a non-root
+# wrench can still verify is that the repository changes on schedule, and for
+# that it only has to be let into the directory, not allowed to read it.
+
+not_root = pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0,
+                              reason="root can enter any directory")
+
+
+@pytest.fixture
+def vault(tmp_path):
+    """A directory this user cannot enter, holding a repo and a dump."""
+    d = tmp_path / "vault"
+    (d / "repo").mkdir(parents=True)
+    (d / "db.sql").write_text("CREATE TABLE ...")
+    d.chmod(0)
+    yield d
+    d.chmod(0o700)
+
+
+@posix_only
+@not_root
+def test_a_closed_destination_is_unknown_not_a_crash(vault):
+    for tool in ("borg", "restic", "rsync"):
+        j = _job(tool=tool, dest=str(vault / "repo"))
+        bk.check_freshness(j, now=time.time())
+        assert j.freshness == "unknown" and j.last_run_ts is None
+
+
+@posix_only
+@not_root
+def test_a_closed_repo_is_locked_not_failed(vault, monkeypatch):
+    def no_borg(*a, **k):
+        raise AssertionError("must not ask borg about a repo we cannot see")
+    monkeypatch.setattr(bk, "_systemd_failed", lambda job: None)
+    monkeypatch.setattr(bk, "_run", no_borg)
+    for tool, dest in (("borg", "repo"), ("borg", "repo::{now}"), ("restic", "repo"),
+                       ("rsync", "repo"), ("pg_dump", "db.sql")):
+        j = _job(tool=tool, dest=str(vault / dest))
+        bk.check_integrity(j)
+        assert j.integrity == "locked", (tool, j.integrity, j.integrity_note)
+        assert "not readable by this user" in j.integrity_note
+        bk.check_freshness(j, now=time.time())
+        assert job_severity(j) == "warning"        # unverified, not failed, not fine
+        # ...and it says which door is shut and the one grant that opens it
+        assert f"cannot enter {vault}" in j.hint
+        assert j.hint.endswith(f":x {vault}") or j.hint.endswith(f"chmod o+x {vault}")
+        assert j.as_dict()["hint"] == j.hint
+        bk.restore_test(j)
+        assert j.restore_test == ("not-run" if tool in ("borg", "restic")
+                                  else "unsupported")   # never "failed": no proof either way
+
+
+@posix_only
+@not_root
+def test_being_let_in_is_enough_to_see_a_borg_repo_keep_running(vault, monkeypatch):
+    """Enter-only on the parent (what the hint grants): timestamps, no contents."""
+    monkeypatch.setattr(bk, "_systemd_failed", lambda job: None)
+    vault.chmod(0o700)
+    (vault / "repo").chmod(0)                      # the repository stays root's own
+    vault.chmod(0o100)                             # x without r
+    try:
+        j = _job(tool="borg", dest=str(vault / "repo"), cadence_s=86400.0)
+        bk.check_freshness(j, now=time.time())
+        bk.check_integrity(j)
+        assert (j.freshness, j.last_run_evidence, j.integrity) == \
+            ("fresh", "dest-mtime", "locked")
+        assert j.hint == "" and job_severity(j) == "info"
+    finally:
+        vault.chmod(0o700)
+        (vault / "repo").chmod(0o700)
+
+
+@posix_only
+@not_root
+def test_a_restic_repo_we_may_enter_is_read_from_its_snapshots(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "snapshots").mkdir(parents=True)
+    old = time.time() - 30 * 86400
+    os.utime(repo, (old, old))                     # top level never moves after init
+    repo.chmod(0o100)
+    try:
+        j = _job(tool="restic", dest=str(repo), cadence_s=86400.0)
+        bk.check_freshness(j, now=time.time())
+        assert j.freshness == "fresh"
+        # a plain directory we cannot list tells us nothing: unknown, not stale
+        r = _job(tool="rsync", dest=str(repo), cadence_s=86400.0)
+        bk.check_freshness(r, now=time.time())
+        assert r.freshness == "unknown"
+        repo.chmod(0)                              # not even entry: ask for it
+        j2 = _job(tool="restic", dest=str(repo), cadence_s=86400.0)
+        bk.check_freshness(j2, now=time.time())
+        assert j2.freshness == "unknown" and f"cannot enter {repo}" in j2.hint
+    finally:
+        repo.chmod(0o700)
+
+
+@posix_only
+@not_root
+def test_a_repo_visible_but_not_readable_keeps_its_own_mtime(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "data").write_text("x")
+    repo.chmod(0)
+    try:
+        j = _job(tool="borg", dest=str(repo), cadence_s=86400.0)
+        bk.check_freshness(j, now=time.time())
+        assert j.freshness == "fresh" and j.last_run_evidence == "dest-mtime"
+        monkeypatch.setattr(bk, "_systemd_failed", lambda job: None)
+        bk.check_integrity(j)
+        assert j.integrity == "locked"
+        assert job_severity(j) == "info"           # seen to run; just not opened
+    finally:
+        repo.chmod(0o700)
+
+
+@posix_only
+@not_root
+def test_a_scan_survives_a_closed_repo(vault, monkeypatch):
+    job = _job(name="borg:borg-backup", tool="borg", dest=str(vault / "repo"))
+    monkeypatch.setattr(bk, "detect_jobs", lambda: [job])
+    monkeypatch.setattr(bk, "_systemd_failed", lambda job: None)
+    report = bk.scan(persist=False)
+    assert report["count"] == 1 and report["worst"] == "warning"
+    assert report["jobs"][0]["integrity"] == "locked"
+    assert str(vault) in report["jobs"][0]["hint"]
+
+
+@posix_only
+@not_root
+def test_the_command_ends_in_a_table_and_a_way_forward_not_a_traceback(
+        vault, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from wrench import config
+    from wrench.cli import app
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "config.toml")
+    job = _job(name="borg:borg-backup", tool="borg", dest=str(vault / "repo"))
+    monkeypatch.setattr(bk, "detect_jobs", lambda: [job])
+    monkeypatch.setattr(bk, "_systemd_failed", lambda job: None)
+    result = CliRunner().invoke(app, ["backups", "--no-llm", "--no-notify"])
+    assert result.exit_code == 0, result.output    # unverified is not critical
+    out = " ".join(result.output.split())
+    assert "Traceback" not in out and "locked" in out
+    assert "I do not run as root" in out and f"cannot enter {vault}" in out
+    assert narration_lines({"jobs": [job.as_dict()]})[0].count("not verified") == 1
+
+
+@posix_only
+@not_root
+def test_detection_steps_over_a_script_it_may_not_look_at(vault):
+    assert _follow_wrapper(str(vault / "backup.sh")) == ("", "", "", {})
+    assert _follow_wrapper("/bin/sh\x00 /etc/passwd")[0] == ""
+
+
+def test_a_missing_destination_is_still_just_missing(tmp_path, monkeypatch):
+    gone = str(tmp_path / "nope" / "repo")
+    j = _job(tool="rsync", dest=gone)
+    bk.check_freshness(j)
+    bk.check_integrity(j)
+    assert (j.freshness, j.integrity) == ("unknown", "unknown")
+    assert bk._closed(gone) is False and bk._closed(gone, read=True) is False
+    assert j.hint == ""                            # nothing to grant: it is not there
+    assert bk.access_hint(_job(dest="user@host:/srv/backup")) == ""
+
+
 def test_integrity_unparsed_repo_is_unknown():
     j = _job(tool="borg", dest="")
     bk.check_integrity(j)
@@ -301,6 +471,8 @@ def test_job_severity_ladder():
     assert job_severity(_job(freshness="fresh", integrity="failed")) == "critical"
     assert job_severity(_job(freshness="unknown", integrity="unknown")) == "warning"
     assert job_severity(_job(freshness="fresh", integrity="locked")) == "info"
+    # could not see it run and could not open it: nothing was verified
+    assert job_severity(_job(freshness="unknown", integrity="locked")) == "warning"
     assert job_severity_dict({"freshness": "stale", "integrity": "ok"}) == "warning"
 
 

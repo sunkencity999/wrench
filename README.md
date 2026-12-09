@@ -832,6 +832,15 @@ encrypted repo I can't open is reported **locked**, not failed). L3, optional
 and consent-gated: `--restore-test` proves restorability with read-only
 variants (borg `extract --dry-run`, `restic check`).
 
+**Root's backups, without running as root.** Backups usually run as root and I
+don't — and I never ask to. A repository I'm not allowed to read is **locked**,
+not failed, and I can still tell that it keeps being written on schedule as
+long as I may *enter* the directory it sits in (enter, not read: I see the
+repository's timestamps and nothing that is in it). Where even that is shut I
+say so plainly — the job is *not verified*, never quietly fine — and name the
+directory and the one command that opens it, for example
+`sudo setfacl -m u:wrench:x /mnt/backups`.
+
 A box with **zero detected backup jobs gets a warning** — that's a finding,
 not a shrug. Everything feeds patrols, `--json` (`wrench.backups.v1`, exit 1
 on critical), Prometheus (`wrench_backup_freshness_seconds`,

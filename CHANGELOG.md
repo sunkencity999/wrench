@@ -62,6 +62,27 @@
 
 ### Fixed
 
+- **`wrench backups` no longer crashes on a repository it may not look at.**
+  Backups usually run as root and wrench usually does not. Where the
+  repository sat under a directory the wrench user could not enter, Python
+  3.12 raised `PermissionError` instead of answering "not there", and
+  `wrench backups` ended in a traceback; in the patrol the same error was
+  swallowed, so the backups check quietly reported nothing. Every look at a
+  path in backup detection and verification now tolerates a closed door. Such
+  a job is reported **locked** — "repo not readable by this user" — instead of
+  **failed**, which is what borg's "repository does not exist" would have
+  made it, and `--restore-test` leaves it alone rather than failing it.
+- **Root's backups can be verified without running wrench as root.** wrench
+  now confirms that a repository it may not read keeps being written on
+  schedule, which takes only permission to *enter* the directory it sits in:
+  a borg repository's own timestamp moves with every backup, and a restic
+  repository's `snapshots/` does. Where even that is shut, `wrench backups`
+  and the dashboard name the directory in the way and the one command that
+  opens it (`sudo setfacl -m u:<user>:x <dir>`) — entry, not read access, so
+  nothing in the backup becomes visible. Until then the job counts as
+  **not verified** (a warning): before, a locked repository that wrench had
+  never seen run scored as a healthy backup. `wrench backups --json` carries
+  the same text as `hint`.
 - **A report the hub refuses as too large now gets its answer.** The hub
   replied 413 and closed while the machine was still sending, so the machine
   saw a dropped connection instead of the refusal and sent the same report

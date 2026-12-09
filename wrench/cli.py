@@ -2922,6 +2922,13 @@ def backups_main(
         raise typer.Exit(0)
 
     console.print(_render_backup_table(report))
+    hints = [(j["name"], j["hint"]) for j in report["jobs"] if j.get("hint")]
+    if hints:
+        from rich.markup import escape as _esc
+        console.print("[yellow]not verified \u2014 the backup is somewhere I may not "
+                      "look, and I do not run as root:[/yellow]")
+        for name, hint in hints:
+            console.print(f"  [bold]{_esc(name)}[/bold]  {_esc(hint)}", soft_wrap=True)
     worst = report.get("worst", "none")
     if worst == "none":
         console.print("[green]every detected backup job is fresh and its "
