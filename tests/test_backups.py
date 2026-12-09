@@ -417,6 +417,7 @@ def test_detection_steps_over_a_script_it_may_not_look_at(vault):
     assert _follow_wrapper("/bin/sh\x00 /etc/passwd")[0] == ""
 
 
+@posix_only          # a drive letter reads as host:path, as for the rsync test above
 def test_a_missing_destination_is_still_just_missing(tmp_path, monkeypatch):
     gone = str(tmp_path / "nope" / "repo")
     j = _job(tool="rsync", dest=gone)
