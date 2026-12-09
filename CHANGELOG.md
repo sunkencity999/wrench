@@ -72,7 +72,12 @@
   a job is reported **locked** — "repo not readable by this user" — instead of
   **failed**, which is what borg's "repository does not exist" would have
   made it, and `--restore-test` leaves it alone rather than failing it.
-- **Root's backups can be verified without running wrench as root.** wrench
+- **Root's backups can be verified without running wrench as root.** For a
+  job systemd runs, wrench now falls back to the journal for how the unit last
+  ended: systemd keeps that in memory only, so after a reboot a backup that
+  had run an hour earlier read as "never seen" until its timer fired again,
+  and a failure from before the reboot was forgotten. (Reading the journal
+  takes membership of `adm` or `systemd-journal`.) Beyond that, wrench
   now confirms that a repository it may not read keeps being written on
   schedule, which takes only permission to *enter* the directory it sits in:
   a borg repository's own timestamp moves with every backup, and a restic

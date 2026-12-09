@@ -410,6 +410,77 @@ def test_the_command_ends_in_a_table_and_a_way_forward_not_a_traceback(
     assert narration_lines({"jobs": [job.as_dict()]})[0].count("not verified") == 1
 
 
+# ---- the journal: run evidence that survives a reboot -------------------------
+
+
+def _systemd(journal: str, exit_ts: str = "", result: str = "success"):
+    """A machine where systemctl and journalctl answer like this."""
+    def run(argv, **k):
+        if argv[0] == "journalctl":
+            assert "UNIT=borg-backup.service" in argv and "-n" in argv
+            return 0, journal
+        if argv[0] == "systemctl":
+            return 0, f"Result={result}\nExecMainStatus=0\nExecMainExitTimestamp={exit_ts}\n"
+        return 2, "permission denied"
+    return run
+
+
+def _ended(ok: bool, when: float) -> str:
+    import json
+    return json.dumps({
+        "__REALTIME_TIMESTAMP": str(int(when * 1e6)),
+        "MESSAGE_ID": bk._UNIT_OK if ok else bk._UNIT_BAD,
+        "MESSAGE": "borg-backup.service: " + ("Deactivated successfully." if ok
+                                              else "Failed with result 'exit-code'.")})
+
+
+def _timer_job(**kw) -> BackupJob:
+    return _job(name="borg:borg-backup", tool="borg", dest="/mnt/data2/borg/repo",
+                origin="borg-backup.timer \u2192 /usr/local/bin/borg-backup.sh",
+                cadence_s=86400.0, **kw)
+
+
+def test_after_a_reboot_the_journal_still_knows_the_backup_ran(monkeypatch):
+    # systemd forgot (empty ExecMainExitTimestamp); the journal did not
+    then = time.time() - 3600
+    monkeypatch.setattr(bk, "_run", _systemd(_ended(True, then)))
+    j = _timer_job()
+    bk.check_freshness(j, now=time.time())
+    assert (j.freshness, j.last_run_evidence) == ("fresh", "journal")
+    assert abs(j.last_run_ts - then) < 1 and j.hint == ""
+
+
+def test_a_failure_before_the_reboot_is_not_forgotten_either(monkeypatch):
+    monkeypatch.setattr(bk, "_run", _systemd(_ended(False, time.time() - 3600)))
+    j = _timer_job()
+    bk.check_freshness(j, now=time.time())
+    bk.check_integrity(j)
+    assert j.last_run_evidence != "journal"        # a failed run is not a backup
+    assert j.integrity == "failed" and "Failed with result" in j.integrity_note
+    assert job_severity(j) == "critical"
+
+
+def test_no_journal_access_changes_nothing(monkeypatch):
+    hint = "Hint: You are currently not seeing messages from other users.\n-- No entries --\n"
+    monkeypatch.setattr(bk, "_run", _systemd(hint))
+    j = _timer_job()
+    assert bk._journal_last_end(j) is None
+    bk.check_freshness(j, now=time.time())
+    assert j.freshness == "unknown"
+    assert bk._systemd_failed(j) is None
+    assert bk._journal_last_end(_job(origin="/etc/crontab")) is None   # not a unit
+
+
+def test_systemd_s_own_memory_is_still_asked_first(monkeypatch):
+    def run(argv, **k):
+        assert argv[0] != "journalctl", "no need to ask the journal"
+        return 0, "ExecMainExitTimestamp=Wed 2026-11-04 02:30:01 PST\n"
+    monkeypatch.setattr(bk, "_run", run)
+    j = _timer_job()
+    bk.check_freshness(j, now=time.time())
+    assert j.last_run_evidence == "systemd"
+
+
 @posix_only
 @not_root
 def test_detection_steps_over_a_script_it_may_not_look_at(vault):

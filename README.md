@@ -825,7 +825,7 @@ rdiff-backup, and duplicity. Wrapper scripts are **followed and read** — a
 resolves to the real tool and the real repository.
 
 **Verification ladder** — L1: *did it run recently?* (systemd exec timestamps,
-destination mtimes, judged against each job's own parsed cadence — a weekly
+the journal, destination mtimes, judged against each job's own parsed cadence — a weekly
 job isn't "stale" on day three). L2: *is the repository sane?* (read-only:
 `borg list`, `restic snapshots`, dump freshness + a zero-byte check; an
 encrypted repo I can't open is reported **locked**, not failed). L3, optional
@@ -834,8 +834,10 @@ variants (borg `extract --dry-run`, `restic check`).
 
 **Root's backups, without running as root.** Backups usually run as root and I
 don't — and I never ask to. A repository I'm not allowed to read is **locked**,
-not failed, and I can still tell that it keeps being written on schedule as
-long as I may *enter* the directory it sits in (enter, not read: I see the
+not failed. If systemd runs the job I read how it last ended from systemd and,
+after a reboot has wiped that, from the journal. Otherwise I can still tell
+that the repository keeps being written on schedule as long as I may *enter*
+the directory it sits in (enter, not read: I see the
 repository's timestamps and nothing that is in it). Where even that is shut I
 say so plainly — the job is *not verified*, never quietly fine — and name the
 directory and the one command that opens it, for example

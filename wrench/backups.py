@@ -3,7 +3,8 @@
 Wrench finds the backup jobs a box *actually* has (crontabs, systemd timers,
 wrapper scripts), then climbs a verification ladder for each one:
 
-    L1  did it run recently?     (systemd exec timestamps, destination mtime)
+    L1  did it run recently?     (systemd exec timestamps, the journal,
+                                  destination mtime)
     L2  is the repository sane?  (cheap, read-only: borg/restic listing,
                                   dump freshness + size sanity)
     L3  can we restore from it?  (OPTIONAL, consent-gated --restore-test)
@@ -23,6 +24,7 @@ that is itself a finding.
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import re
 import shlex
@@ -599,6 +601,40 @@ def _systemd_last_run(job: BackupJob) -> float | None:
     return _parse_systemd_ts(m2.group(1)) if m2 else None
 
 
+# systemd's own catalog ids for how a unit ended: "<unit>: Deactivated
+# successfully." and "<unit>: Failed with result '...'."
+_UNIT_OK = "7ad2d189f7e94e70a38c781354912448"
+_UNIT_BAD = "d9b373ed55a64feb8242e02dbe79a49c"
+
+
+def _journal_last_end(job: BackupJob) -> tuple[float, bool, str] | None:
+    """How the job's unit last ended, from the journal: (when, ok, message).
+
+    systemd keeps a unit's last run in memory only, so a reboot empties
+    ExecMainExitTimestamp and resets Result until the timer fires again. The
+    journal does not forget. It needs journal access (group adm or
+    systemd-journal, which an admin account usually has); None without it.
+    """
+    m = re.match(r"(user:)?(\S+\.timer)", job.origin or "")
+    if not m:
+        return None
+    svc = m.group(2)[:-6] + ".service"
+    scope, field = (["--user"], "USER_UNIT") if m.group(1) else ([], "UNIT")
+    rc, out = _run(["journalctl", *scope, "-o", "json", "--no-pager", "-n", "1",
+                    f"{field}={svc}", f"MESSAGE_ID={_UNIT_OK}",
+                    f"MESSAGE_ID={_UNIT_BAD}"], timeout=15)
+    if rc != 0:
+        return None
+    for line in reversed(out.splitlines()):
+        try:
+            entry = json.loads(line)
+            ts = int(entry["__REALTIME_TIMESTAMP"]) / 1e6
+        except (ValueError, TypeError, KeyError):
+            continue                # a hint line, or no entries
+        return ts, entry.get("MESSAGE_ID") == _UNIT_OK, str(entry.get("MESSAGE") or "")[:160]
+    return None
+
+
 def _systemd_failed(job: BackupJob) -> str | None:
     """Why the job's last systemd run failed, or None.
 
@@ -621,6 +657,9 @@ def _systemd_failed(job: BackupJob) -> str | None:
                 + (f", exit {status.group(1)}" if status else ""))
     if status and status.group(1) != "0":
         return f"last run of {svc} exited {status.group(1)}"
+    end = _journal_last_end(job)    # a failure from before a reboot still counts
+    if end and not end[1]:
+        return f"last run of {svc} failed ({end[2] or 'journal'})"
     return None
 
 
@@ -660,8 +699,11 @@ def check_freshness(job: BackupJob, now: float | None = None) -> None:
     elif ts:
         job.last_run_ts, job.last_run_evidence = ts, "systemd"
     else:
+        end = _journal_last_end(job)
         ts = _dest_mtime(job)
-        if ts:
+        if end and end[1]:
+            job.last_run_ts, job.last_run_evidence = end[0], "journal"
+        elif ts:
             job.last_run_ts, job.last_run_evidence = ts, "dest-mtime"
     if job.last_run_ts is None:
         job.freshness = "unknown"
